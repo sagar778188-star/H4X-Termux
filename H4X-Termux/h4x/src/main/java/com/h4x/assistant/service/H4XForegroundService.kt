@@ -69,7 +69,9 @@ class H4XForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        H4XController.getInstance(this).ensureWakeListeningIfStandby()
+        val controller = H4XController.getInstance(this)
+        controller.ensureWakeListeningIfStandby()
+        H4XFloatingOverlayService.sync(this, controller.prefs.isFloatingOverlayEnabled())
         return START_STICKY
     }
 
@@ -103,7 +105,7 @@ class H4XForegroundService : Service() {
 
         val subtitle = if (taskRunning) "running phone task" else "listening for hey h4x"
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.h4x_icon_fg)
+            .setSmallIcon(R.drawable.ic_h4x_notif)
             .setContentTitle(getString(R.string.h4x_app_name))
             .setContentText(subtitle)
             .setContentIntent(contentPending)

@@ -18,6 +18,7 @@ import android.os.PowerManager;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.h4x.assistant.tools.TermuxLiveBridge;
 import com.termux.R;
 import com.termux.app.event.SystemEventReceiver;
 import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
@@ -49,8 +50,15 @@ import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * A service holding a list of {@link TermuxSession} in {@link TermuxShellManager#mTermuxSessions} and background {@link AppShell}
@@ -105,6 +113,61 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     /** If the user has executed the {@link TERMUX_SERVICE#ACTION_STOP_SERVICE} intent. */
     boolean mWantsToStop = false;
 
+    /** Target TerminalSession mirrored with H4X live commands. */
+    private volatile TerminalSession mLiveTargetSession;
+
+    private final TermuxLiveBridge.NativeTerminalHost mH4xLiveHost = new TermuxLiveBridge.NativeTerminalHost() {
+        @Override
+        public boolean hasReadySession() {
+            TerminalSession s = mLiveTargetSession;
+            return s != null && s.isRunning() && s.getEmulator() != null;
+        }
+
+        @Override
+        public boolean ensureIdleSession(@Nullable String workdir) {
+            return ensureLiveTargetSession(workdir);
+        }
+
+        @Override
+        public void writeToTargetSession(@NonNull String text) {
+            TerminalSession s = mLiveTargetSession;
+            if (s != null && s.isRunning()) {
+                s.write(text);
+            }
+        }
+
+        @Override
+        public void sendCtrlC() {
+            TerminalSession s = mLiveTargetSession;
+            if (s != null && s.isRunning()) {
+                s.write("\u0003");
+            }
+        }
+
+        @Nullable
+        @Override
+        public String getTargetSessionTranscript() {
+            return readTargetTranscriptSync();
+        }
+
+        @Override
+        public int getTargetSessionPid() {
+            TerminalSession s = mLiveTargetSession;
+            return s != null ? s.getPid() : -1;
+        }
+
+        @Override
+        public boolean isTargetSessionBusy() {
+            TerminalSession s = mLiveTargetSession;
+            return s != null && hasChildProcess(s.getPid());
+        }
+
+        @Override
+        public void bringTermuxToFront() {
+            mHandler.post(() -> startTermuxActivity());
+        }
+    };
+
     private static final String LOG_TAG = "TermuxService";
 
     @Override
@@ -120,6 +183,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         runStartForeground();
 
         SystemEventReceiver.registerPackageUpdateEvents(this);
+
+        TermuxLiveBridge.INSTANCE.registerHost(mH4xLiveHost);
     }
 
     @SuppressLint("Wakelock")
@@ -178,6 +243,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         TermuxShellManager.onAppExit(this);
 
         SystemEventReceiver.unregisterPackageUpdateEvents(this);
+
+        TermuxLiveBridge.INSTANCE.registerHost(null);
+        mLiveTargetSession = null;
 
         runStopForeground();
     }
@@ -961,6 +1029,124 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
     public boolean wantsToStop() {
         return mWantsToStop;
+    }
+
+    private boolean ensureLiveTargetSession(@Nullable String workdir) {
+        if (android.os.Looper.myLooper() == mHandler.getLooper()) {
+            return ensureLiveTargetSessionOnMain(workdir);
+        }
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicBoolean ok = new AtomicBoolean(false);
+        mHandler.post(() -> {
+            try {
+                ok.set(ensureLiveTargetSessionOnMain(workdir));
+            } catch (Throwable ignored) {
+            } finally {
+                latch.countDown();
+            }
+        });
+        try {
+            latch.await(2500, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        return ok.get();
+    }
+
+    private synchronized boolean ensureLiveTargetSessionOnMain(@Nullable String workdir) {
+        TerminalSession chosen = null;
+
+        TermuxAppSharedPreferences prefs = TermuxAppSharedPreferences.build(this);
+        if (prefs != null) {
+            TerminalSession stored = getTerminalSessionForHandle(prefs.getCurrentSession());
+            if (stored != null && stored.isRunning() && !hasChildProcess(stored.getPid())) {
+                chosen = stored;
+            }
+        }
+
+        if (chosen == null) {
+            for (int i = 0; i < mShellManager.mTermuxSessions.size(); i++) {
+                TerminalSession s = mShellManager.mTermuxSessions.get(i).getTerminalSession();
+                if (s != null && s.isRunning() && !hasChildProcess(s.getPid())) {
+                    chosen = s;
+                    break;
+                }
+            }
+        }
+
+        if (chosen == null) {
+            String safeDir = (workdir != null && !workdir.isEmpty()) ? workdir : TermuxConstants.TERMUX_HOME_DIR_PATH;
+            TermuxSession created = createTermuxSession(null, null, null, safeDir, false, "H4X Live");
+            if (created != null) {
+                chosen = created.getTerminalSession();
+            }
+        }
+
+        if (chosen == null) return false;
+
+        if (chosen.getEmulator() == null) {
+            chosen.updateSize(80, 32, 12, 24);
+        }
+        setCurrentStoredTerminalSession(chosen);
+        if (mTermuxTerminalSessionActivityClient != null) {
+            mTermuxTerminalSessionActivityClient.setCurrentSession(chosen);
+        }
+        mLiveTargetSession = chosen;
+        return chosen.isRunning() && chosen.getEmulator() != null;
+    }
+
+    @Nullable
+    private String readTargetTranscriptSync() {
+        final TerminalSession s = mLiveTargetSession;
+        if (s == null) return null;
+        if (android.os.Looper.myLooper() == mHandler.getLooper()) {
+            TerminalEmulator emu = s.getEmulator();
+            return emu != null ? emu.getScreen().getTranscriptTextWithoutJoinedLines() : null;
+        }
+        CountDownLatch latch = new CountDownLatch(1);
+        AtomicReference<String> out = new AtomicReference<>(null);
+        mHandler.post(() -> {
+            try {
+                TerminalEmulator emu = s.getEmulator();
+                if (emu != null) {
+                    out.set(emu.getScreen().getTranscriptTextWithoutJoinedLines());
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                latch.countDown();
+            }
+        });
+        try {
+            latch.await(500, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        return out.get();
+    }
+
+    private boolean hasChildProcess(int parentPid) {
+        if (parentPid <= 0) return false;
+        File procDir = new File("/proc");
+        String[] entries = procDir.list();
+        if (entries == null) return false;
+        String targetPpid = String.valueOf(parentPid);
+        for (String name : entries) {
+            if (name.isEmpty() || !Character.isDigit(name.charAt(0))) continue;
+            File statFile = new File(procDir, name + "/stat");
+            try (BufferedReader reader = new BufferedReader(new FileReader(statFile))) {
+                String line = reader.readLine();
+                if (line == null) continue;
+                int rparen = line.lastIndexOf(')');
+                if (rparen <= 0 || rparen + 2 >= line.length()) continue;
+                String[] rest = line.substring(rparen + 2).split("\\s+");
+                // rest[0] = state, rest[1] = ppid
+                if (rest.length > 1 && targetPpid.equals(rest[1])) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
     }
 
 }

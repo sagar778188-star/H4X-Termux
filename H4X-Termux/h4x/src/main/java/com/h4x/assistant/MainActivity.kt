@@ -48,6 +48,7 @@ import androidx.core.content.ContextCompat
 import com.h4x.assistant.license.LicenseGate
 import com.h4x.assistant.license.LicenseManager
 import com.h4x.assistant.service.H4XController
+import com.h4x.assistant.service.H4XFloatingOverlayService
 import com.h4x.assistant.ui.home.HomeScreen
 import com.h4x.assistant.ui.settings.AccessibilityExplainerView
 import com.h4x.assistant.ui.settings.ApiKeyEntryView
@@ -73,12 +74,14 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var controller: H4XController
     private var showBatteryPrompt by mutableStateOf(false)
+    private var showOverlayPrompt by mutableStateOf(false)
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         controller.syncWakeWordServiceState()
         maybeShowBatteryPrompt()
+        maybeShowOverlayPrompt()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -91,7 +94,7 @@ class MainActivity : ComponentActivity() {
             androidx.compose.runtime.LaunchedEffect(Unit) {
                 requestStartupPermissions()
             }
-            val isDark by controller.prefs.isDarkThemeFlow.collectAsState()
+            val isDarkTheme by controller.prefs.isDarkThemeFlow.collectAsState()
             val echoGuardEnabled by controller.prefs.echoGuardFlow.collectAsState()
             val visionEnabled by controller.prefs.visionEnabledFlow.collectAsState()
             val orbState by controller.orbState.collectAsState()
@@ -101,6 +104,8 @@ class MainActivity : ComponentActivity() {
             val userName by controller.prefs.userNameFlow.collectAsState()
             val selectedVoice by controller.prefs.voiceFlow.collectAsState()
             val wakeWordEnabled by controller.prefs.wakeWordEnabledFlow.collectAsState()
+            val floatingOverlayEnabled by controller.prefs.floatingOverlayEnabledFlow.collectAsState()
+            val isDark by controller.prefs.isDarkThemeFlow.collectAsState()
             val inSession by controller.inLiveSession.collectAsState()
             val micMuted by controller.micMuted.collectAsState()
             val chatEntries by controller.chatEntries.collectAsState()
@@ -116,7 +121,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            H4XTheme(isDark = isDark) {
+            H4XTheme(isDark = isDarkTheme) {
                 LicenseGate {
                 Box(modifier = Modifier.fillMaxSize()) {
                     AnimatedContent(
@@ -153,7 +158,8 @@ class MainActivity : ComponentActivity() {
                                 userName = userName,
                                 selectedVoice = selectedVoice,
                                 wakeWordEnabled = wakeWordEnabled,
-                                isDarkTheme = isDark,
+                                floatingOverlayEnabled = floatingOverlayEnabled,
+                                isDarkTheme = isDarkTheme,
                                 onBack = { route = Route.HOME },
                                 onOpenApiKey = { route = Route.API_KEY },
                                 onOpenNameEntry = { route = Route.NAME_ENTRY },
@@ -161,6 +167,15 @@ class MainActivity : ComponentActivity() {
                                 onToggleWakeWord = { enabled ->
                                     controller.prefs.setWakeWordEnabled(enabled)
                                     controller.syncWakeWordServiceState()
+                                },
+                                onToggleFloatingOverlay = { enabled ->
+                                    if (enabled && !Settings.canDrawOverlays(this@MainActivity)) {
+                                        controller.prefs.setFloatingOverlayEnabled(true)
+                                        openOverlayPermissionSettings()
+                                    } else {
+                                        controller.prefs.setFloatingOverlayEnabled(enabled)
+                                        H4XFloatingOverlayService.sync(this@MainActivity, enabled)
+                                    }
                                 },
                                 onToggleTheme = { dark ->
                                     controller.prefs.setDarkTheme(dark)
@@ -212,7 +227,9 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (showBatteryPrompt) {
-                        BatteryExemptionOverlay(
+                        PermissionPromptOverlay(
+                            title = "background wake word",
+                            body = "Allow unrestricted battery use so H4X can keep listening for \"hey h4x\" when the screen is off.",
                             onAllow = {
                                 controller.prefs.markBatteryPromptShown()
                                 showBatteryPrompt = false
@@ -221,6 +238,21 @@ class MainActivity : ComponentActivity() {
                             onDismiss = {
                                 controller.prefs.markBatteryPromptShown()
                                 showBatteryPrompt = false
+                                maybeShowOverlayPrompt()
+                            }
+                        )
+                    } else if (showOverlayPrompt) {
+                        PermissionPromptOverlay(
+                            title = "floating h4x button",
+                            body = "Allow Display over other apps so the floating H4X orb stays accessible above Termux and other apps.",
+                            onAllow = {
+                                controller.prefs.markOverlayPromptShown()
+                                showOverlayPrompt = false
+                                openOverlayPermissionSettings()
+                            },
+                            onDismiss = {
+                                controller.prefs.markOverlayPromptShown()
+                                showOverlayPrompt = false
                             }
                         )
                     }
@@ -240,6 +272,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         LicenseManager.touch()
         controller.syncWakeWordServiceState()
+        H4XFloatingOverlayService.sync(this, controller.prefs.isFloatingOverlayEnabled())
     }
 
     private fun handleIncomingShareIntent(intent: Intent?) {
@@ -265,6 +298,8 @@ class MainActivity : ComponentActivity() {
         if (missing.isEmpty()) {
             controller.syncWakeWordServiceState()
             maybeShowBatteryPrompt()
+            maybeShowOverlayPrompt()
+            H4XFloatingOverlayService.sync(this, controller.prefs.isFloatingOverlayEnabled())
         } else {
             permissionLauncher.launch(missing.toTypedArray())
         }
@@ -294,6 +329,27 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun maybeShowOverlayPrompt() {
+        if (showBatteryPrompt) return
+        if (!controller.prefs.isFloatingOverlayEnabled() || controller.prefs.hasShownOverlayPrompt()) {
+            return
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            showOverlayPrompt = true
+        } else {
+            controller.prefs.markOverlayPromptShown()
+        }
+    }
+
+    private fun openOverlayPermissionSettings() {
+        val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+            data = Uri.parse("package:$packageName")
+        }
+        runCatching { startActivity(intent) }.onFailure {
+            runCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) }
+        }
+    }
+
     @SuppressLint("BatteryLife")
     private fun openBatteryExemptionSettings() {
         val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
@@ -306,7 +362,9 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun BatteryExemptionOverlay(
+private fun PermissionPromptOverlay(
+    title: String,
+    body: String,
     onAllow: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -332,13 +390,13 @@ private fun BatteryExemptionOverlay(
                 .padding(22.dp)
         ) {
             Text(
-                text = "background wake word",
+                text = title,
                 style = H4XTypography.statusMono,
                 color = palette.primary
             )
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "Allow unrestricted battery use so H4X can keep listening for \"hey h4x\" when the screen is off.",
+                text = body,
                 style = H4XTypography.bodyLight,
                 color = palette.secondary
             )

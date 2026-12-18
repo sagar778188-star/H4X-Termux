@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,6 +73,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.h4x.assistant.service.H4XController
 import com.h4x.assistant.tools.TermuxBridge
+import com.h4x.assistant.tools.TermuxLiveBridge
+import com.h4x.assistant.tools.TermuxLiveBridge.LiveLineKind
+import com.h4x.assistant.tools.TermuxLiveBridge.LiveTerminalLine
 import com.h4x.assistant.ui.orb.H4XOrb
 import com.h4x.assistant.ui.orb.OrbState
 import com.h4x.assistant.ui.theme.H4XTypography
@@ -81,26 +85,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class GlassLogKind { COMMAND, STDOUT, STDERR, INFO }
-
-@Immutable
-private data class GlassLogEntry(
-    val id: Long,
-    val kind: GlassLogKind,
-    val promptDir: String = "~",
-    val text: String
-)
-
-private const val PWD_MARKER = "__H4X_PWD__"
-
-private fun formatTermuxDir(path: String): String {
-    val home = TermuxBridge.TERMUX_HOME
-    return when {
-        path == home || path == "$home/" -> "~"
-        path.startsWith("$home/") -> "~" + path.removePrefix(home)
-        else -> path.ifBlank { "~" }
-    }
-}
+private fun formatTermuxDir(path: String): String = TermuxLiveBridge.formatDir(path)
 
 /**
  * Borderless live voice & text screen with centered 3D orb, transcript,
@@ -142,23 +127,28 @@ fun HomeScreen(
     var inputDraft by remember { mutableStateOf("") }
 
     var glassField by remember { mutableStateOf(TextFieldValue("")) }
-    var glassBusy by remember { mutableStateOf(false) }
     var activeCmdJob by remember { mutableStateOf<Job?>(null) }
-    var currentWorkdir by remember { mutableStateOf(TermuxBridge.TERMUX_HOME) }
     var bootstrapReady by remember { mutableStateOf(termuxBridge.diagnoseStatus().bootstrapReady) }
     var ctrlActive by remember { mutableStateOf(false) }
     var altActive by remember { mutableStateOf(false) }
-    var nextGlassId by remember { mutableStateOf(4L) }
+
+    val glassLogs by TermuxLiveBridge.lines.collectAsState()
+    val liveTypingDraft by TermuxLiveBridge.typingDraft.collectAsState()
+    val glassBusy by TermuxLiveBridge.busy.collectAsState()
+    val activeCommand by TermuxLiveBridge.activeCommand.collectAsState()
+    val currentWorkdir by TermuxLiveBridge.currentWorkdir.collectAsState()
+    val openSeq by TermuxLiveBridge.openTerminalSeq.collectAsState()
+    var seenOpenSeq by remember { mutableIntStateOf(openSeq) }
 
     val cmdHistory = remember { mutableStateListOf<String>() }
     var historyCursor by remember { mutableIntStateOf(-1) }
 
-    val glassLogs = remember {
-        mutableStateListOf(
-            GlassLogEntry(1L, GlassLogKind.INFO, "~", "Welcome to Termux!"),
-            GlassLogEntry(2L, GlassLogKind.INFO, "~", "Home: ${TermuxBridge.TERMUX_HOME}"),
-            GlassLogEntry(3L, GlassLogKind.INFO, "~", "Run shell commands, 'cd <dir>', 'ai <prompt>', or 'clear'")
-        )
+    LaunchedEffect(openSeq) {
+        if (openSeq > seenOpenSeq) {
+            seenOpenSeq = openSeq
+            glassTerminalOpen = true
+            transcriptExpanded = false
+        }
     }
 
     LaunchedEffect(glassTerminalOpen) {
@@ -186,29 +176,25 @@ fun HomeScreen(
     }
 
     val glassListState = rememberLazyListState()
-    LaunchedEffect(glassLogs.size, glassTerminalOpen) {
+    LaunchedEffect(glassLogs.size, glassLogs.lastOrNull()?.text, liveTypingDraft, glassTerminalOpen) {
         if (glassTerminalOpen && glassLogs.isNotEmpty()) {
             glassListState.animateScrollToItem(glassLogs.lastIndex)
         }
     }
 
-    fun appendGlassLog(kind: GlassLogKind, text: String, promptDir: String = formatTermuxDir(currentWorkdir)) {
-        val clean = text.trimEnd()
-        if (clean.isEmpty()) return
-        glassLogs.add(GlassLogEntry(nextGlassId++, kind, promptDir, clean))
-        while (glassLogs.size > 150) {
-            glassLogs.removeAt(0)
-        }
+    fun appendGlassLog(kind: LiveLineKind, text: String, promptDir: String = formatTermuxDir(currentWorkdir)) {
+        TermuxLiveBridge.appendLine(kind, text, promptDir)
     }
 
     fun cancelRunningCommand() {
+        TermuxLiveBridge.sendCtrlC()
         activeCmdJob?.cancel()
         activeCmdJob = null
         if (glassBusy) {
-            glassBusy = false
-            appendGlassLog(GlassLogKind.STDERR, "^C")
+            TermuxLiveBridge.setBusy(false, null)
+            appendGlassLog(LiveLineKind.STDERR, "^C")
         } else {
-            appendGlassLog(GlassLogKind.INFO, "^C")
+            appendGlassLog(LiveLineKind.INFO, "^C")
             glassField = TextFieldValue("")
         }
         ctrlActive = false
@@ -231,7 +217,7 @@ fun HomeScreen(
                 true
             }
             'l' -> {
-                glassLogs.clear()
+                TermuxLiveBridge.clearLines()
                 ctrlActive = false
                 true
             }
@@ -274,7 +260,7 @@ fun HomeScreen(
                 } else {
                     "compgen -c -- '$safeTok' | head -n 12"
                 }
-                val res = termuxBridge.runCommand(bashCmd, workdir = currentWorkdir)
+                val res = termuxBridge.runCommand(bashCmd, workdir = currentWorkdir, silent = true)
                 if (res.get("ok")?.asBoolean == true) {
                     res.get("stdout")?.asString.orEmpty()
                         .lines()
@@ -289,7 +275,7 @@ fun HomeScreen(
                 val completed = prefix + matches.first()
                 glassField = TextFieldValue(completed, TextRange(completed.length))
             } else if (matches.size > 1) {
-                appendGlassLog(GlassLogKind.INFO, matches.joinToString("  "))
+                appendGlassLog(LiveLineKind.INFO, matches.joinToString("  "))
             }
         }
     }
@@ -304,7 +290,7 @@ fun HomeScreen(
         }
 
         if (cmd.equals("clear", ignoreCase = true)) {
-            glassLogs.clear()
+            TermuxLiveBridge.clearLines()
             return
         }
         if (cmd.equals("exit", ignoreCase = true)) {
@@ -314,49 +300,25 @@ fun HomeScreen(
         if (cmd.startsWith("ai ", ignoreCase = true)) {
             val prompt = cmd.substring(3).trim()
             if (prompt.isNotEmpty()) {
-                appendGlassLog(GlassLogKind.COMMAND, "ai $prompt")
+                appendGlassLog(LiveLineKind.COMMAND, "ai $prompt")
                 onSendTextOrLink(prompt)
             }
             return
         }
 
-        val promptDirBefore = formatTermuxDir(currentWorkdir)
-        appendGlassLog(GlassLogKind.COMMAND, cmd, promptDirBefore)
-        glassBusy = true
-
         activeCmdJob = scope.launch {
-            val wrappedCmd = "$cmd\n__h4x_ec=\$?\nprintf '\\n$PWD_MARKER%s\\n' \"\$PWD\"\nexit \$__h4x_ec"
             val res = withContext(Dispatchers.IO) {
-                termuxBridge.runCommand(wrappedCmd, workdir = currentWorkdir)
+                termuxBridge.runCommand(cmd, background = true, workdir = currentWorkdir)
             }
             bootstrapReady = termuxBridge.diagnoseStatus().bootstrapReady
 
             val ok = res.get("ok")?.asBoolean == true
-            val rawStdout = res.get("stdout")?.asString.orEmpty()
-            val stderr = res.get("stderr")?.asString.orEmpty()
             val hint = res.get("hint")?.asString.orEmpty()
             val err = res.get("error")?.asString.orEmpty()
-
-            val stdoutLines = rawStdout.lines().toMutableList()
-            val markerIdx = stdoutLines.indexOfLast { it.startsWith(PWD_MARKER) }
-            if (markerIdx >= 0) {
-                val newDir = stdoutLines[markerIdx].removePrefix(PWD_MARKER).trim()
-                if (newDir.isNotEmpty()) {
-                    currentWorkdir = newDir
-                }
-                stdoutLines.removeAt(markerIdx)
-            }
-            val cleanStdout = stdoutLines.joinToString("\n").trimEnd()
-
-            if (cleanStdout.isNotBlank()) appendGlassLog(GlassLogKind.STDOUT, cleanStdout)
-            if (stderr.isNotBlank()) appendGlassLog(GlassLogKind.STDERR, stderr)
             if (!ok) {
                 val msg = hint.ifBlank { err.ifBlank { "command failed" } }
-                appendGlassLog(GlassLogKind.STDERR, msg)
-            } else if (cleanStdout.isBlank() && stderr.isBlank() && !cmd.startsWith("cd")) {
-                appendGlassLog(GlassLogKind.INFO, "ok (exit 0)")
+                appendGlassLog(LiveLineKind.STDERR, msg)
             }
-            glassBusy = false
             activeCmdJob = null
         }
     }
@@ -616,6 +578,7 @@ fun HomeScreen(
                         displayDir = formatTermuxDir(currentWorkdir),
                         bootstrapReady = bootstrapReady,
                         logs = glassLogs,
+                        liveTypingDraft = liveTypingDraft,
                         listState = glassListState,
                         cmdField = glassField,
                         busy = glassBusy,
@@ -647,7 +610,7 @@ fun HomeScreen(
                                 "ALT" -> altActive = !altActive
                                 "^C" -> cancelRunningCommand()
                                 "^L" -> {
-                                    glassLogs.clear()
+                                    TermuxLiveBridge.clearLines()
                                     ctrlActive = false
                                 }
                                 "^D" -> {
@@ -794,9 +757,13 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "^  >_ swipe for termux",
+                            text = if (!activeCommand.isNullOrBlank()) {
+                                "$ ${activeCommand!!.take(26)} · live"
+                            } else {
+                                "^  >_ swipe for termux"
+                            },
                             style = H4XTypography.statusMono.copy(letterSpacing = 1.4.sp),
-                            color = palette.secondary
+                            color = if (!activeCommand.isNullOrBlank()) Color(0xFF4ADE80) else palette.secondary
                         )
                     }
                 }
@@ -975,7 +942,8 @@ private fun TermuxLiquidGlassSheet(
     secondaryColor: Color,
     displayDir: String,
     bootstrapReady: Boolean,
-    logs: List<GlassLogEntry>,
+    logs: List<LiveTerminalLine>,
+    liveTypingDraft: String,
     listState: LazyListState,
     cmdField: TextFieldValue,
     busy: Boolean,
@@ -1153,7 +1121,7 @@ private fun TermuxLiquidGlassSheet(
         ) {
             items(logs, key = { it.id }) { entry ->
                 when (entry.kind) {
-                    GlassLogKind.COMMAND -> {
+                    LiveLineKind.COMMAND -> {
                         Text(
                             text = buildAnnotatedString {
                                 withStyle(SpanStyle(color = dirColor, fontWeight = FontWeight.Medium)) {
@@ -1169,9 +1137,30 @@ private fun TermuxLiquidGlassSheet(
                             style = monoStyle
                         )
                     }
-                    GlassLogKind.STDOUT -> Text(text = entry.text, style = monoStyle, color = termTextColor)
-                    GlassLogKind.STDERR -> Text(text = entry.text, style = monoStyle, color = errColor)
-                    GlassLogKind.INFO -> Text(text = entry.text, style = monoStyle, color = infoColor)
+                    LiveLineKind.STDOUT -> Text(text = entry.text, style = monoStyle, color = termTextColor)
+                    LiveLineKind.STDERR -> Text(text = entry.text, style = monoStyle, color = errColor)
+                    LiveLineKind.INFO -> Text(text = entry.text, style = monoStyle, color = infoColor)
+                }
+            }
+            if (liveTypingDraft.isNotEmpty()) {
+                item(key = "live_typing_draft") {
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(color = dirColor, fontWeight = FontWeight.Medium)) {
+                                append(displayDir)
+                            }
+                            withStyle(SpanStyle(color = dollarColor, fontWeight = FontWeight.Bold)) {
+                                append(" $ ")
+                            }
+                            withStyle(SpanStyle(color = primaryColor, fontWeight = FontWeight.Medium)) {
+                                append(liveTypingDraft)
+                            }
+                            withStyle(SpanStyle(color = dollarColor, fontWeight = FontWeight.Bold)) {
+                                append("▌")
+                            }
+                        },
+                        style = monoStyle
+                    )
                 }
             }
         }

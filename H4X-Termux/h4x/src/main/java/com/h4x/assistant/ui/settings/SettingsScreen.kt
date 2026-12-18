@@ -45,12 +45,14 @@ fun SettingsScreen(
     userName: String,
     selectedVoice: String,
     wakeWordEnabled: Boolean,
+    floatingOverlayEnabled: Boolean,
     isDarkTheme: Boolean,
     onBack: () -> Unit,
     onOpenApiKey: () -> Unit,
     onOpenNameEntry: () -> Unit,
     onOpenVoicePicker: () -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
+    onToggleFloatingOverlay: (Boolean) -> Unit,
     onToggleTheme: (Boolean) -> Unit,
     onOpenPhoneControlExplainer: () -> Unit,
     onOpenTermuxSetup: () -> Unit
@@ -66,12 +68,16 @@ fun SettingsScreen(
     var termuxStatus by remember {
         mutableStateOf(termuxBridge.diagnoseStatus())
     }
+    var overlayGranted by remember {
+        mutableStateOf(android.provider.Settings.canDrawOverlays(context))
+    }
 
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 accessibilityOn = H4XAccessibilityService.isEnabled(context)
                 termuxStatus = termuxBridge.diagnoseStatus()
+                overlayGranted = android.provider.Settings.canDrawOverlays(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -136,6 +142,16 @@ fun SettingsScreen(
                     onCheckedChange = onToggleWakeWord
                 )
             }
+
+            SettingsActionRow(
+                label = "floating button",
+                value = when {
+                    !overlayGranted -> "allow"
+                    floatingOverlayEnabled -> "on"
+                    else -> "off"
+                },
+                onClick = { onToggleFloatingOverlay(!floatingOverlayEnabled || !overlayGranted) }
+            )
 
             SettingsActionRow(
                 label = "theme",

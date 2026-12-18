@@ -179,11 +179,22 @@ class ToolDispatcher(
                 command = args.str("command"),
                 background = args.bool("background", true)
             )
-            "termux_type" -> screenInspector.termuxSendAndRead(
-                command = args.str("command"),
-                submit = args.bool("submit", true),
-                waitMs = args.long("wait_ms", 350L)
-            )
+            "termux_type" -> {
+                if (context.packageName == TermuxBridge.TERMUX_PACKAGE &&
+                    java.io.File(TermuxBridge.TERMUX_BASH).exists()
+                ) {
+                    termuxBridge.runCommand(
+                        command = args.str("command"),
+                        background = false
+                    )
+                } else {
+                    screenInspector.termuxSendAndRead(
+                        command = args.str("command"),
+                        submit = args.bool("submit", true),
+                        waitMs = args.long("wait_ms", 350L)
+                    )
+                }
+            }
             "analyze_youtube_video" -> youTubeAnalyzer.analyze(
                 rawUrl = args.str("url"),
                 focus = args.str("focus")

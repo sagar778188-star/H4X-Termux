@@ -60,6 +60,9 @@ class H4XPreferences(context: Context) {
     private val _userNameFlow = MutableStateFlow(getUserName())
     val userNameFlow: StateFlow<String> = _userNameFlow.asStateFlow()
 
+    private val _floatingOverlayEnabledFlow = MutableStateFlow(isFloatingOverlayEnabled())
+    val floatingOverlayEnabledFlow: StateFlow<Boolean> = _floatingOverlayEnabledFlow.asStateFlow()
+
     fun getApiKey(): String? = runCatching {
         securePrefs.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
     }.getOrElse {
@@ -155,6 +158,19 @@ class H4XPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_BATTERY_PROMPT_SHOWN, true).apply()
     }
 
+    fun isFloatingOverlayEnabled(): Boolean = prefs.getBoolean(KEY_FLOATING_OVERLAY, true)
+
+    fun setFloatingOverlayEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_FLOATING_OVERLAY, enabled).apply()
+        _floatingOverlayEnabledFlow.value = enabled
+    }
+
+    fun hasShownOverlayPrompt(): Boolean = prefs.getBoolean(KEY_OVERLAY_PROMPT_SHOWN, false)
+
+    fun markOverlayPromptShown() {
+        prefs.edit().putBoolean(KEY_OVERLAY_PROMPT_SHOWN, true).apply()
+    }
+
     private fun refreshKeyFlows() {
         _maskedApiKeyFlow.value = computeMaskedKey()
         _hasApiKeyFlow.value = !getApiKey().isNullOrBlank()
@@ -183,5 +199,7 @@ class H4XPreferences(context: Context) {
         const val DEFAULT_OWNER_NAME = "Samuel"
         private const val KEY_LANGUAGE = "language"
         private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"
+        private const val KEY_FLOATING_OVERLAY = "floating_overlay_enabled"
+        private const val KEY_OVERLAY_PROMPT_SHOWN = "overlay_prompt_shown"
     }
 }
