@@ -78,13 +78,13 @@ fun VoicePickerScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             listOf(
-                VoiceFilter.ALL to "all",
-                VoiceFilter.FEMALE to "female",
-                VoiceFilter.MALE to "male"
+                VoiceFilter.ALL to "all (8)",
+                VoiceFilter.FEMALE to "female (4)",
+                VoiceFilter.MALE to "male (4)"
             ).forEach { (option, label) ->
                 val active = filter == option
                 Text(
@@ -92,11 +92,13 @@ fun VoicePickerScreen(
                     style = H4XTypography.statusMono,
                     color = if (active) palette.primary else palette.secondary,
                     modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(palette.secondary.copy(alpha = if (active) 0.18f else 0.08f))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         ) { filter = option }
-                        .padding(vertical = 4.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                 )
             }
         }

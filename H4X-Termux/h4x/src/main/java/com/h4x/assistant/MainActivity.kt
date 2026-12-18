@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.h4x.assistant.data.H4XConstants
 import com.h4x.assistant.license.LicenseGate
 import com.h4x.assistant.license.LicenseManager
 import com.h4x.assistant.service.H4XController
@@ -141,6 +142,7 @@ class MainActivity : ComponentActivity() {
                                 micMuted = micMuted,
                                 echoGuardEnabled = echoGuardEnabled,
                                 visionEnabled = visionEnabled,
+                                voiceGenderLabel = H4XConstants.voiceGenderLabel(selectedVoice),
                                 chatEntries = chatEntries,
                                 transientError = transientError,
                                 onOrbTap = { controller.toggleManualSession() },
@@ -148,6 +150,10 @@ class MainActivity : ComponentActivity() {
                                 onToggleMute = { controller.toggleMicMute() },
                                 onToggleEchoGuard = { controller.toggleEchoGuard() },
                                 onToggleVision = { controller.toggleVision() },
+                                onToggleVoiceGender = {
+                                    val currentlyFemale = H4XConstants.isFemaleVoice(selectedVoice)
+                                    controller.setVoiceGender(!currentlyFemale)
+                                },
                                 onSendTextOrLink = { text -> controller.submitUserTextOrLink(text) },
                                 onClearChat = { controller.clearChatHistory() },
                                 onOpenSettings = { route = Route.SETTINGS }
@@ -164,6 +170,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenApiKey = { route = Route.API_KEY },
                                 onOpenNameEntry = { route = Route.NAME_ENTRY },
                                 onOpenVoicePicker = { route = Route.VOICE_PICKER },
+                                onSelectVoiceGender = { female -> controller.setVoiceGender(female) },
                                 onToggleWakeWord = { enabled ->
                                     controller.prefs.setWakeWordEnabled(enabled)
                                     controller.syncWakeWordServiceState()
@@ -212,7 +219,7 @@ class MainActivity : ComponentActivity() {
                             Route.VOICE_PICKER -> VoicePickerScreen(
                                 prefs = controller.prefs,
                                 selectedVoice = selectedVoice,
-                                onSelectVoice = { voice -> controller.prefs.setVoice(voice) },
+                                onSelectVoice = { voice -> controller.selectVoice(voice) },
                                 onBack = { route = Route.SETTINGS }
                             )
 

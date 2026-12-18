@@ -78,6 +78,8 @@ class LiveVoiceSession(
     private var setupCompleted = false
     @Volatile
     private var pendingToolScreenshot: ByteArray? = null
+    @Volatile
+    private var lastTransientError: String? = null
 
     private var client: GeminiLiveClient? = null
     private var silenceWatchJob: Job? = null
@@ -210,6 +212,10 @@ class LiveVoiceSession(
 
     fun requestVoiceReconnect() {
         pendingVoiceReconnect.set(true)
+        if (active.get() && setupCompleted && !pcmPlayer.isPlaying() && !toolRunning.get()) {
+            pendingVoiceReconnect.set(false)
+            reconnectQuietly()
+        }
     }
 
     private fun isEchoBlocked(): Boolean {
@@ -232,7 +238,8 @@ class LiveVoiceSession(
                     reconnectCount++
                     reconnectQuietly()
                 } else {
-                    onError("connect timeout (check network or api key)")
+                    val reason = lastTransientError ?: "connect timeout (check network or api key)"
+                    onError(reason)
                     stopInternal(notify = true)
                 }
             }
@@ -256,6 +263,7 @@ class LiveVoiceSession(
                     setupTimeoutJob?.cancel()
                     setupTimeoutJob = null
                     reconnectCount = 0
+                    lastTransientError = null
                     markActivity()
                     val buffered = ArrayList<ByteArray>()
                     synchronized(pendingAudioLock) {
@@ -342,10 +350,11 @@ class LiveVoiceSession(
 
                 override fun onFailure(errorSummary: String, isTransient: Boolean) {
                     if (!active.get()) return
+                    lastTransientError = errorSummary
                     if (isTransient && reconnectCount < MAX_RECONNECTS) {
                         reconnectCount++
                         scope.launch {
-                            delay(350L)
+                            delay(400L)
                             if (active.get()) reconnectQuietly()
                         }
                     } else {
@@ -481,7 +490,7 @@ class LiveVoiceSession(
 
     companion object {
         private const val SILENCE_TIMEOUT_MS = 300_000L // 5 min live call idle timeout
-        private const val SETUP_TIMEOUT_MS = 8_000L
+        private const val SETUP_TIMEOUT_MS = 18_000L
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.05f
         private const val ECHO_TAIL_MS = 320L
         private const val VISION_FRAME_INTERVAL_MS = 2_500L

@@ -51,6 +51,7 @@ fun SettingsScreen(
     onOpenApiKey: () -> Unit,
     onOpenNameEntry: () -> Unit,
     onOpenVoicePicker: () -> Unit,
+    onSelectVoiceGender: (Boolean) -> Unit,
     onToggleWakeWord: (Boolean) -> Unit,
     onToggleFloatingOverlay: (Boolean) -> Unit,
     onToggleTheme: (Boolean) -> Unit,
@@ -112,6 +113,43 @@ fun SettingsScreen(
                 value = userName.lowercase(),
                 onClick = onOpenNameEntry
             )
+
+            val isFemale = H4XConstants.isFemaleVoice(selectedVoice)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.secondary.copy(alpha = 0.09f))
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "voice gender",
+                    style = H4XTypography.bodyLight,
+                    color = palette.primary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(true to "female", false to "male").forEach { (femaleOption, label) ->
+                        val active = isFemale == femaleOption
+                        Text(
+                            text = label,
+                            style = H4XTypography.statusMono,
+                            color = if (active) palette.primary else palette.secondary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .background(
+                                    palette.secondary.copy(alpha = if (active) 0.22f else 0.08f)
+                                )
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { onSelectVoiceGender(femaleOption) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
 
             SettingsActionRow(
                 label = "voice",

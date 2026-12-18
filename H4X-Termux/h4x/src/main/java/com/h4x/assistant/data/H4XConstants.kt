@@ -26,6 +26,7 @@ object H4XConstants {
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 
     const val DEFAULT_VOICE = "Kore"
+    const val DEFAULT_MALE_VOICE = "Fenrir"
     val FEMALE_VOICES: Set<String> = setOf("Kore", "Aoede", "Leda", "Zephyr")
     val MALE_VOICES: Set<String> = setOf("Charon", "Fenrir", "Puck", "Orus")
     val ALL_VOICES: List<String> = listOf(

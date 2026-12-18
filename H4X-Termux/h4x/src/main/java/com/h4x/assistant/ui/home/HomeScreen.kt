@@ -101,6 +101,7 @@ fun HomeScreen(
     micMuted: Boolean,
     echoGuardEnabled: Boolean,
     visionEnabled: Boolean,
+    voiceGenderLabel: String,
     chatEntries: List<H4XController.ChatEntry>,
     transientError: String?,
     onOrbTap: () -> Unit,
@@ -108,6 +109,7 @@ fun HomeScreen(
     onToggleMute: () -> Unit,
     onToggleEchoGuard: () -> Unit,
     onToggleVision: () -> Unit,
+    onToggleVoiceGender: () -> Unit,
     onSendTextOrLink: (String) -> Unit,
     onClearChat: () -> Unit,
     onOpenSettings: () -> Unit
@@ -394,6 +396,21 @@ fun HomeScreen(
                         glassTerminalOpen -> Color(0xFF0E7490)
                         else -> palette.primary
                     }
+
+                    Text(
+                        text = voiceGenderLabel,
+                        style = H4XTypography.statusMono,
+                        color = palette.secondary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(if (palette.isDark) Color(0x14FFFFFF) else Color(0x10000000))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onToggleVoiceGender
+                            )
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
 
                     Text(
                         text = if (glassTerminalOpen) ">_ voice" else ">_ term",

@@ -3,7 +3,6 @@ package com.h4x.assistant.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import android.media.audiofx.LoudnessEnhancer
 import android.os.Process
 import android.os.SystemClock
 import java.util.concurrent.LinkedBlockingQueue
@@ -43,7 +42,6 @@ class PcmPlayer(
     private var requestedUsageFlag: Boolean? = null
     private var currentUsageFlag: Boolean = false
     private var track: AudioTrack? = null
-    private var loudnessEnhancer: LoudnessEnhancer? = null
     private var playThread: Thread? = null
 
     fun start(useCommunicationUsage: Boolean = false) {
@@ -54,7 +52,6 @@ class PcmPlayer(
         val audioTrack = buildAudioTrack(useCommunicationUsage)
         audioTrack.play()
         track = audioTrack
-        attachLoudnessEnhancer(audioTrack, useCommunicationUsage)
 
         resetResampler()
         turnCompleted.set(false)
@@ -122,7 +119,6 @@ class PcmPlayer(
     }
 
     private fun swapTrackUsage(useCommunicationUsage: Boolean) {
-        releaseEnhancer()
         val old = track
         track = null
         if (old != null) {
@@ -137,7 +133,6 @@ class PcmPlayer(
         replacement.play()
         track = replacement
         currentUsageFlag = useCommunicationUsage
-        attachLoudnessEnhancer(replacement, useCommunicationUsage)
     }
 
     private fun buildAudioTrack(useCommunicationUsage: Boolean): AudioTrack {
@@ -175,28 +170,6 @@ class PcmPlayer(
             .build().apply {
                 setVolume(AudioTrack.getMaxVolume())
             }
-    }
-
-    private fun attachLoudnessEnhancer(audioTrack: AudioTrack, useCommunicationUsage: Boolean) {
-        releaseEnhancer()
-        runCatching {
-            val gainMb = if (useCommunicationUsage) LOUDNESS_GAIN_COMM_MB else LOUDNESS_GAIN_MEDIA_MB
-            loudnessEnhancer = LoudnessEnhancer(audioTrack.audioSessionId).apply {
-                setTargetGain(gainMb)
-                enabled = true
-            }
-        }
-    }
-
-    private fun releaseEnhancer() {
-        val le = loudnessEnhancer
-        loudnessEnhancer = null
-        if (le != null) {
-            runCatching {
-                le.enabled = false
-                le.release()
-            }
-        }
     }
 
     fun enqueue(pcmBytes: ByteArray) {
@@ -259,7 +232,6 @@ class PcmPlayer(
         queue.clear()
         runCatching { playThread?.join(500) }
         playThread = null
-        releaseEnhancer()
         val t = track
         track = null
         if (t != null) {
@@ -396,11 +368,9 @@ class PcmPlayer(
     companion object {
         const val SAMPLE_RATE = 16_000
         private const val RESAMPLE_STEP = 1.5 // 24000 / 16000
-        private const val PCM_GAIN = 2.6
-        private const val SOFT_KNEE = 0.75
-        private const val SOFT_HEADROOM = 0.23
-        private const val LOUDNESS_GAIN_COMM_MB = 1100
-        private const val LOUDNESS_GAIN_MEDIA_MB = 1050
+        private const val PCM_GAIN = 1.15
+        private const val SOFT_KNEE = 0.85
+        private const val SOFT_HEADROOM = 0.14
         private const val TARGET_BUFFER_BYTES = SAMPLE_RATE * 2 * 200 / 1000 // 200 ms @ 16 kHz mono
         private const val PREBUFFER_BYTES = SAMPLE_RATE * 2 * 50 / 1000 // 50 ms jitter prebuffer
         private const val PREBUFFER_MAX_WAIT_MS = 50L

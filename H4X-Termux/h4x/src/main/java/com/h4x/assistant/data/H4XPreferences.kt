@@ -105,8 +105,30 @@ class H4XPreferences(context: Context) {
 
     fun setVoice(voiceName: String) {
         if (voiceName !in H4XConstants.ALL_VOICES) return
-        prefs.edit().putString(KEY_VOICE, voiceName).apply()
+        val editor = prefs.edit().putString(KEY_VOICE, voiceName)
+        if (H4XConstants.isFemaleVoice(voiceName)) {
+            editor.putString(KEY_LAST_FEMALE_VOICE, voiceName)
+        } else {
+            editor.putString(KEY_LAST_MALE_VOICE, voiceName)
+        }
+        editor.apply()
         _voiceFlow.value = voiceName
+    }
+
+    fun setVoiceGender(female: Boolean): String {
+        val current = getVoice()
+        if (H4XConstants.isFemaleVoice(current) == female) return current
+        val target = if (female) {
+            prefs.getString(KEY_LAST_FEMALE_VOICE, H4XConstants.DEFAULT_VOICE)
+                ?.takeIf { it in H4XConstants.FEMALE_VOICES }
+                ?: H4XConstants.DEFAULT_VOICE
+        } else {
+            prefs.getString(KEY_LAST_MALE_VOICE, H4XConstants.DEFAULT_MALE_VOICE)
+                ?.takeIf { it in H4XConstants.MALE_VOICES }
+                ?: H4XConstants.DEFAULT_MALE_VOICE
+        }
+        setVoice(target)
+        return target
     }
 
     fun isWakeWordEnabled(): Boolean = prefs.getBoolean(KEY_WAKE_WORD, true)
@@ -191,6 +213,8 @@ class H4XPreferences(context: Context) {
         private const val SETTINGS_PREFS_NAME = "h4x_settings"
         private const val KEY_API_KEY = "gemini_api_key"
         private const val KEY_VOICE = "selected_voice"
+        private const val KEY_LAST_FEMALE_VOICE = "last_female_voice"
+        private const val KEY_LAST_MALE_VOICE = "last_male_voice"
         private const val KEY_WAKE_WORD = "wake_word_enabled"
         private const val KEY_DARK_THEME = "dark_theme"
         private const val KEY_ECHO_GUARD = "echo_guard_v3"

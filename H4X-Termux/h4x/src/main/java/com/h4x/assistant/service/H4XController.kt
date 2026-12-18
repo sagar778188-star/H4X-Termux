@@ -159,6 +159,16 @@ class H4XController private constructor(context: Context) {
         prefs.setEchoGuardEnabled(next)
     }
 
+    fun setVoiceGender(female: Boolean) {
+        prefs.setVoiceGender(female)
+        activeSession?.requestVoiceReconnect()
+    }
+
+    fun selectVoice(voiceName: String) {
+        prefs.setVoice(voiceName)
+        activeSession?.requestVoiceReconnect()
+    }
+
     fun toggleVision() {
         val next = !prefs.isVisionEnabled()
         if (next && H4XAccessibilityService.instance == null) {

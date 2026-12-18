@@ -8,13 +8,18 @@ import com.google.gson.JsonParser
 import com.h4x.assistant.data.H4XConstants
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+import java.net.Inet4Address
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
 
 /**
  * Low-latency OkHttp WebSocket client for the Gemini Live BidiGenerateContent API.
@@ -79,7 +84,11 @@ class GeminiLiveClient(
             override fun onFailure(ws: WebSocket, t: Throwable, response: Response?) {
                 val httpCode = response?.code
                 val msg = when {
+                    httpCode == 400 || httpCode == 401 || httpCode == 403 -> "invalid api key (http $httpCode)"
                     httpCode != null -> "http $httpCode"
+                    t is UnknownHostException -> "no internet (dns failed)"
+                    t is SocketTimeoutException -> "network timeout (check mobile data/wifi)"
+                    t is SSLException -> "ssl connection failed (check date/network)"
                     !t.message.isNullOrBlank() -> t.message!!.take(64).lowercase()
                     else -> "socket failed"
                 }
@@ -300,11 +309,22 @@ class GeminiLiveClient(
     }
 
     companion object {
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS)
-            .pingInterval(20, TimeUnit.SECONDS)
-            .build()
+        private val ipv4FirstDns = Dns { hostname ->
+            Dns.SYSTEM.lookup(hostname).sortedBy { it !is Inet4Address }
+        }
+
+        private val sharedHttpClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .dns(ipv4FirstDns)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .pingInterval(20, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .build()
+        }
+
+        fun defaultClient(): OkHttpClient = sharedHttpClient
 
         suspend fun testConnection(apiKey: String): Boolean {
             return testConnectionDetailed(apiKey).first
@@ -340,7 +360,7 @@ class GeminiLiveClient(
                     }
                 }
             )
-            val outcome = withTimeoutOrNull(9_000L) { result.await() } ?: (false to "timeout")
+            val outcome = withTimeoutOrNull(14_000L) { result.await() } ?: (false to "timeout")
             client.close()
             return outcome
         }

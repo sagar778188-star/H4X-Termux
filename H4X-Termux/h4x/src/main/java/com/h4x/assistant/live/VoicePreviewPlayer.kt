@@ -51,19 +51,20 @@ class VoicePreviewPlayer(
         currentClient = client
 
         timeoutJob = scope.launch {
-            delay(12_000L)
+            delay(16_000L)
             stop()
             onState(null)
         }
 
+        val gender = com.h4x.assistant.data.H4XConstants.voiceGenderLabel(voiceName)
         client.connect(
             apiKey = apiKey,
             voiceName = voiceName,
-            systemInstruction = "You are H4X. Speak concisely and naturally.",
+            systemInstruction = "You are H4X. Speak concisely and naturally in a clear $gender voice.",
             includeTools = false,
             listener = object : GeminiLiveClient.Listener {
                 override fun onSetupComplete() {
-                    client.sendClientUserText("Say only: Hi, this is my new voice.")
+                    client.sendClientUserText("Say only: Hey, I am H4X in my $gender voice.")
                 }
 
                 override fun onAudioChunk(pcmBytes: ByteArray) {

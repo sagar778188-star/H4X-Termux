@@ -11,11 +11,13 @@ import android.os.Handler
 import android.os.Looper
 
 /**
- * Configures high-clarity media audio mode (loudspeaker by default, automatic wired/USB/Bluetooth
- * headphone routing via Android's media router + AudioDeviceCallback) and transient audio focus.
+ * Configures clean media audio mode (loudspeaker by default, automatic wired/USB/Bluetooth
+ * headphone routing via Android's media router + AudioDeviceCallback) and transient audio focus,
+ * strictly leaving the user's system volume untouched.
  */
 class AudioSessionRouter(
     context: Context,
+    @Suppress("UNUSED_PARAMETER")
     private val onCommunicationUsageChanged: ((useCommunicationUsage: Boolean) -> Unit)? = null
 ) {
 
@@ -78,22 +80,6 @@ class AudioSessionRouter(
             runCatching { audioManager.isSpeakerphoneOn = false }
         }
         runCatching { audioManager.mode = AudioManager.MODE_NORMAL }
-
-        if (!hasExternalOutputHeadset()) {
-            boostSpeakerStreamIfLow(AudioManager.STREAM_MUSIC)
-        }
-    }
-
-    private fun boostSpeakerStreamIfLow(stream: Int) {
-        if (hasExternalOutputHeadset()) return
-        runCatching {
-            val max = audioManager.getStreamMaxVolume(stream)
-            val current = audioManager.getStreamVolume(stream)
-            val targetFloor = ((max * 0.90f).toInt()).coerceIn(1, max)
-            if (current < targetFloor) {
-                audioManager.setStreamVolume(stream, targetFloor, 0)
-            }
-        }
     }
 
     fun release() {
