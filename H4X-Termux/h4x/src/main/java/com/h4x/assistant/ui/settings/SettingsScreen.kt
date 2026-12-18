@@ -42,6 +42,7 @@ import com.h4x.assistant.ui.theme.LocalH4XPalette
 @Composable
 fun SettingsScreen(
     maskedApiKey: String,
+    agentProviderSummary: String,
     userName: String,
     selectedVoice: String,
     wakeWordEnabled: Boolean,
@@ -49,6 +50,7 @@ fun SettingsScreen(
     isDarkTheme: Boolean,
     onBack: () -> Unit,
     onOpenApiKey: () -> Unit,
+    onOpenAgentAuth: () -> Unit,
     onOpenNameEntry: () -> Unit,
     onOpenVoicePicker: () -> Unit,
     onSelectVoiceGender: (Boolean) -> Unit,
@@ -106,6 +108,12 @@ fun SettingsScreen(
                 label = "api key",
                 value = maskedApiKey,
                 onClick = onOpenApiKey
+            )
+
+            SettingsActionRow(
+                label = "ai account & login",
+                value = agentProviderSummary,
+                onClick = onOpenAgentAuth
             )
 
             SettingsActionRow(
