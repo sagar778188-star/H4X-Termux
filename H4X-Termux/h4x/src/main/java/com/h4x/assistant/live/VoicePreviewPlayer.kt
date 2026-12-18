@@ -41,8 +41,10 @@ class VoicePreviewPlayer(
         }
 
         onState(voiceName)
-        val router = AudioSessionRouter(context).also { it.acquire() }
-        val player = PcmPlayer(onLevel = {}, onPlaybackStateChanged = {}).also { it.start() }
+        val router = AudioSessionRouter(context)
+        val useComm = router.shouldUseCommunicationMode()
+        router.acquire(useCommunicationMode = useComm)
+        val player = PcmPlayer(onLevel = {}, onPlaybackStateChanged = {}).also { it.start(useCommunicationUsage = useComm) }
         val client = GeminiLiveClient()
 
         currentRouter = router

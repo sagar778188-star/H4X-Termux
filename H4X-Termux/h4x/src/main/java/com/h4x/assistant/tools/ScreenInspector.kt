@@ -475,8 +475,13 @@ class ScreenInspector(private val context: Context) {
 
         var pre = runOnServiceThread(service) { captureSnapshot(service) }
         if (pre == null || pre.packageName != TermuxBridge.TERMUX_PACKAGE) {
-            val launch = context.packageManager.getLaunchIntentForPackage(TermuxBridge.TERMUX_PACKAGE)?.apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val launch = if (context.packageName == TermuxBridge.TERMUX_PACKAGE) {
+                Intent().setClassName(TermuxBridge.TERMUX_PACKAGE, TermuxBridge.TERMUX_ACTIVITY)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            } else {
+                context.packageManager.getLaunchIntentForPackage(TermuxBridge.TERMUX_PACKAGE)?.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             } ?: return errorJson(
                 "termux_not_installed",
                 "Termux (com.termux) is not installed on this device."

@@ -91,10 +91,11 @@ fun TermuxSetupView(
 
         TermuxStatusRow(
             label = "termux",
-            value = if (status.installed) {
-                if (status.versionName.isNotBlank()) "installed (${status.versionName})" else "installed"
-            } else {
-                "not found"
+            value = when {
+                !status.installed -> "not found"
+                !status.bootstrapReady -> "open termux once"
+                status.versionName.isNotBlank() -> "ready (${status.versionName})"
+                else -> "ready"
             }
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -168,6 +169,18 @@ fun TermuxSetupView(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(24.dp)
         ) {
+            Text(
+                text = "open termux",
+                style = H4XTypography.statusMono,
+                color = palette.primary,
+                modifier = Modifier
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { bridge.openTermuxActivity() }
+                    .padding(vertical = 6.dp)
+            )
+
             Text(
                 text = if (copiedNote) "copied" else "copy command",
                 style = H4XTypography.statusMono,

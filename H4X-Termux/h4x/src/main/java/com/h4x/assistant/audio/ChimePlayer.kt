@@ -13,7 +13,7 @@ object ChimePlayer {
 
     private const val SAMPLE_RATE = 16_000
 
-    fun playConnectChime() {
+    fun playConnectChime(useCommunicationUsage: Boolean = true) {
         Thread({
             val firstTone = renderTone(freqHz = 587.33, durationMs = 70, gain = 0.14)
             val gap = ByteArray((SAMPLE_RATE * 0.025).toInt() * 2)
@@ -21,7 +21,13 @@ object ChimePlayer {
             val pcm = firstTone + gap + secondTone
 
             val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                .setUsage(
+                    if (useCommunicationUsage) {
+                        AudioAttributes.USAGE_VOICE_COMMUNICATION
+                    } else {
+                        AudioAttributes.USAGE_MEDIA
+                    }
+                )
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build()
 

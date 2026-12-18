@@ -39,7 +39,9 @@ class LiveVoiceSession(
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val audioRouter = AudioSessionRouter(context)
+    private val audioRouter = AudioSessionRouter(context) { useComm ->
+        pcmPlayer.reconfigureUsage(useComm)
+    }
     private val micRecorder = MicRecorder()
     private val pcmPlayer = PcmPlayer(
         onLevel = { level ->
@@ -102,9 +104,10 @@ class LiveVoiceSession(
                 }
             }
         }
-        audioRouter.acquire(useCommunicationMode = true)
-        ChimePlayer.playConnectChime()
-        pcmPlayer.start(useCommunicationUsage = true)
+        val useComm = audioRouter.shouldUseCommunicationMode()
+        audioRouter.acquire(useCommunicationMode = useComm)
+        ChimePlayer.playConnectChime(useCommunicationUsage = useComm)
+        pcmPlayer.start(useCommunicationUsage = useComm)
         updateState(OrbState.CONNECTING)
         markActivity()
 

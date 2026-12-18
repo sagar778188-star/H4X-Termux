@@ -151,6 +151,7 @@ fun SettingsScreen(
 
             val termuxSummary = when {
                 !termuxStatus.installed -> "not found"
+                !termuxStatus.bootstrapReady -> "setup"
                 termuxStatus.runCommandPermissionGranted -> "ready"
                 termuxStatus.accessibilityEnabled -> "fallback"
                 else -> "setup"

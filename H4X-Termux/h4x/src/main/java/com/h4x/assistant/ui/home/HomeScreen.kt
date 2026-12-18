@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -41,6 +42,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,11 +57,17 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.h4x.assistant.service.H4XController
@@ -69,6 +77,7 @@ import com.h4x.assistant.ui.orb.OrbState
 import com.h4x.assistant.ui.theme.H4XTypography
 import com.h4x.assistant.ui.theme.LocalH4XPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -78,12 +87,24 @@ private enum class GlassLogKind { COMMAND, STDOUT, STDERR, INFO }
 private data class GlassLogEntry(
     val id: Long,
     val kind: GlassLogKind,
+    val promptDir: String = "~",
     val text: String
 )
 
+private const val PWD_MARKER = "__H4X_PWD__"
+
+private fun formatTermuxDir(path: String): String {
+    val home = TermuxBridge.TERMUX_HOME
+    return when {
+        path == home || path == "$home/" -> "~"
+        path.startsWith("$home/") -> "~" + path.removePrefix(home)
+        else -> path.ifBlank { "~" }
+    }
+}
+
 /**
  * Borderless live voice & text screen with centered 3D orb, transcript,
- * and a swipeable/tappable Liquid Glass Terminal overlay backed by TermuxBridge.
+ * and a Termux-style swipeable/tappable Liquid Glass Terminal overlay backed by TermuxBridge.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -120,14 +141,30 @@ fun HomeScreen(
     var glassTerminalOpen by remember { mutableStateOf(false) }
     var inputDraft by remember { mutableStateOf("") }
 
-    var glassCmdDraft by remember { mutableStateOf("") }
+    var glassField by remember { mutableStateOf(TextFieldValue("")) }
     var glassBusy by remember { mutableStateOf(false) }
-    var nextGlassId by remember { mutableStateOf(3L) }
+    var activeCmdJob by remember { mutableStateOf<Job?>(null) }
+    var currentWorkdir by remember { mutableStateOf(TermuxBridge.TERMUX_HOME) }
+    var bootstrapReady by remember { mutableStateOf(termuxBridge.diagnoseStatus().bootstrapReady) }
+    var ctrlActive by remember { mutableStateOf(false) }
+    var altActive by remember { mutableStateOf(false) }
+    var nextGlassId by remember { mutableStateOf(4L) }
+
+    val cmdHistory = remember { mutableStateListOf<String>() }
+    var historyCursor by remember { mutableIntStateOf(-1) }
+
     val glassLogs = remember {
         mutableStateListOf(
-            GlassLogEntry(1L, GlassLogKind.INFO, "Termux · liquid glass bridge ready"),
-            GlassLogEntry(2L, GlassLogKind.INFO, "Type a shell command, 'ai <prompt>', or 'clear'")
+            GlassLogEntry(1L, GlassLogKind.INFO, "~", "Welcome to Termux!"),
+            GlassLogEntry(2L, GlassLogKind.INFO, "~", "Home: ${TermuxBridge.TERMUX_HOME}"),
+            GlassLogEntry(3L, GlassLogKind.INFO, "~", "Run shell commands, 'cd <dir>', 'ai <prompt>', or 'clear'")
         )
+    }
+
+    LaunchedEffect(glassTerminalOpen) {
+        if (glassTerminalOpen) {
+            bootstrapReady = termuxBridge.diagnoseStatus().bootstrapReady
+        }
     }
 
     val effectiveState = debugState ?: orbState
@@ -155,51 +192,172 @@ fun HomeScreen(
         }
     }
 
-    fun appendGlassLog(kind: GlassLogKind, text: String) {
+    fun appendGlassLog(kind: GlassLogKind, text: String, promptDir: String = formatTermuxDir(currentWorkdir)) {
         val clean = text.trimEnd()
         if (clean.isEmpty()) return
-        glassLogs.add(GlassLogEntry(nextGlassId++, kind, clean))
-        while (glassLogs.size > 120) {
+        glassLogs.add(GlassLogEntry(nextGlassId++, kind, promptDir, clean))
+        while (glassLogs.size > 150) {
             glassLogs.removeAt(0)
+        }
+    }
+
+    fun cancelRunningCommand() {
+        activeCmdJob?.cancel()
+        activeCmdJob = null
+        if (glassBusy) {
+            glassBusy = false
+            appendGlassLog(GlassLogKind.STDERR, "^C")
+        } else {
+            appendGlassLog(GlassLogKind.INFO, "^C")
+            glassField = TextFieldValue("")
+        }
+        ctrlActive = false
+    }
+
+    fun insertAtCursor(snippet: String) {
+        val text = glassField.text
+        val sel = glassField.selection
+        val start = sel.min.coerceIn(0, text.length)
+        val end = sel.max.coerceIn(0, text.length)
+        val updated = text.substring(0, start) + snippet + text.substring(end)
+        val nextCursor = start + snippet.length
+        glassField = TextFieldValue(updated, TextRange(nextCursor))
+    }
+
+    fun handleCtrlShortcut(ch: Char): Boolean {
+        return when (ch.lowercaseChar()) {
+            'c' -> {
+                cancelRunningCommand()
+                true
+            }
+            'l' -> {
+                glassLogs.clear()
+                ctrlActive = false
+                true
+            }
+            'd' -> {
+                ctrlActive = false
+                glassTerminalOpen = false
+                true
+            }
+            'u' -> {
+                glassField = TextFieldValue("")
+                ctrlActive = false
+                true
+            }
+            'a' -> {
+                glassField = glassField.copy(selection = TextRange(0))
+                ctrlActive = false
+                true
+            }
+            'e' -> {
+                glassField = glassField.copy(selection = TextRange(glassField.text.length))
+                ctrlActive = false
+                true
+            }
+            else -> {
+                ctrlActive = false
+                false
+            }
+        }
+    }
+
+    fun autocompleteTab() {
+        val text = glassField.text
+        val token = text.substringAfterLast(' ')
+        if (glassBusy) return
+        scope.launch {
+            val matches = withContext(Dispatchers.IO) {
+                val safeTok = token.replace("'", "'\\''")
+                val bashCmd = if (text.contains(' ')) {
+                    "compgen -f -- '$safeTok' | head -n 12"
+                } else {
+                    "compgen -c -- '$safeTok' | head -n 12"
+                }
+                val res = termuxBridge.runCommand(bashCmd, workdir = currentWorkdir)
+                if (res.get("ok")?.asBoolean == true) {
+                    res.get("stdout")?.asString.orEmpty()
+                        .lines()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                } else {
+                    emptyList()
+                }
+            }
+            if (matches.size == 1) {
+                val prefix = if (text.contains(' ')) text.substringBeforeLast(' ') + " " else ""
+                val completed = prefix + matches.first()
+                glassField = TextFieldValue(completed, TextRange(completed.length))
+            } else if (matches.size > 1) {
+                appendGlassLog(GlassLogKind.INFO, matches.joinToString("  "))
+            }
         }
     }
 
     fun executeGlassCommand(raw: String) {
         val cmd = raw.trim()
         if (cmd.isEmpty() || glassBusy) return
+        historyCursor = -1
+        if (cmdHistory.lastOrNull() != cmd) {
+            cmdHistory.add(cmd)
+            if (cmdHistory.size > 60) cmdHistory.removeAt(0)
+        }
+
         if (cmd.equals("clear", ignoreCase = true)) {
             glassLogs.clear()
+            return
+        }
+        if (cmd.equals("exit", ignoreCase = true)) {
+            glassTerminalOpen = false
             return
         }
         if (cmd.startsWith("ai ", ignoreCase = true)) {
             val prompt = cmd.substring(3).trim()
             if (prompt.isNotEmpty()) {
-                appendGlassLog(GlassLogKind.INFO, "[ai] $prompt")
+                appendGlassLog(GlassLogKind.COMMAND, "ai $prompt")
                 onSendTextOrLink(prompt)
             }
             return
         }
 
-        appendGlassLog(GlassLogKind.COMMAND, "$ $cmd")
+        val promptDirBefore = formatTermuxDir(currentWorkdir)
+        appendGlassLog(GlassLogKind.COMMAND, cmd, promptDirBefore)
         glassBusy = true
-        scope.launch {
+
+        activeCmdJob = scope.launch {
+            val wrappedCmd = "$cmd\n__h4x_ec=\$?\nprintf '\\n$PWD_MARKER%s\\n' \"\$PWD\"\nexit \$__h4x_ec"
             val res = withContext(Dispatchers.IO) {
-                termuxBridge.runCommand(cmd)
+                termuxBridge.runCommand(wrappedCmd, workdir = currentWorkdir)
             }
+            bootstrapReady = termuxBridge.diagnoseStatus().bootstrapReady
+
             val ok = res.get("ok")?.asBoolean == true
-            val stdout = res.get("stdout")?.asString.orEmpty()
+            val rawStdout = res.get("stdout")?.asString.orEmpty()
             val stderr = res.get("stderr")?.asString.orEmpty()
             val hint = res.get("hint")?.asString.orEmpty()
             val err = res.get("error")?.asString.orEmpty()
-            if (stdout.isNotBlank()) appendGlassLog(GlassLogKind.STDOUT, stdout)
+
+            val stdoutLines = rawStdout.lines().toMutableList()
+            val markerIdx = stdoutLines.indexOfLast { it.startsWith(PWD_MARKER) }
+            if (markerIdx >= 0) {
+                val newDir = stdoutLines[markerIdx].removePrefix(PWD_MARKER).trim()
+                if (newDir.isNotEmpty()) {
+                    currentWorkdir = newDir
+                }
+                stdoutLines.removeAt(markerIdx)
+            }
+            val cleanStdout = stdoutLines.joinToString("\n").trimEnd()
+
+            if (cleanStdout.isNotBlank()) appendGlassLog(GlassLogKind.STDOUT, cleanStdout)
             if (stderr.isNotBlank()) appendGlassLog(GlassLogKind.STDERR, stderr)
             if (!ok) {
                 val msg = hint.ifBlank { err.ifBlank { "command failed" } }
                 appendGlassLog(GlassLogKind.STDERR, msg)
-            } else if (stdout.isBlank() && stderr.isBlank()) {
+            } else if (cleanStdout.isBlank() && stderr.isBlank() && !cmd.startsWith("cd")) {
                 appendGlassLog(GlassLogKind.INFO, "ok (exit 0)")
             }
             glassBusy = false
+            activeCmdJob = null
         }
     }
 
@@ -208,7 +366,6 @@ fun HomeScreen(
             .fillMaxSize()
             .background(palette.background)
     ) {
-        // Subtle ambient glow when Liquid Glass Terminal is active
         if (glassTerminalOpen) {
             Box(
                 modifier = Modifier
@@ -229,7 +386,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(horizontal = 24.dp, vertical = 14.dp)
+                .padding(horizontal = 20.dp, vertical = 12.dp)
         ) {
             // Top bar
             Row(
@@ -329,7 +486,6 @@ fun HomeScreen(
                 }
             }
 
-            // Main content area: transcript OR Voice Mode (centered orb) OR Docked Orb + Liquid Glass Terminal
             if (transcriptExpanded && !glassTerminalOpen) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
@@ -399,7 +555,7 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 10.dp),
+                        .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -407,7 +563,7 @@ fun HomeScreen(
                         state = effectiveState,
                         audioLevel = effectiveAudio,
                         pulseEnabled = pulseEnabled,
-                        size = 62.dp,
+                        size = 56.dp,
                         onClick = onOrbTap
                     )
                     Column(modifier = Modifier.weight(1f)) {
@@ -434,7 +590,7 @@ fun HomeScreen(
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = latestCaption.text,
-                                style = H4XTypography.bodyLight.copy(fontSize = 13.sp, lineHeight = 18.sp),
+                                style = H4XTypography.bodyLight.copy(fontSize = 12.5.sp, lineHeight = 17.sp),
                                 color = palette.secondary,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
@@ -443,7 +599,7 @@ fun HomeScreen(
                     }
                 }
 
-                // Liquid Glass Terminal Overlay (borderless frosted sheet)
+                // Termux-Style Liquid Glass Terminal Overlay
                 AnimatedVisibility(
                     visible = glassTerminalOpen,
                     enter = fadeIn(tween(200)) + slideInVertically(tween(240)) { it / 6 },
@@ -451,21 +607,91 @@ fun HomeScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(bottom = 10.dp)
+                        .padding(bottom = 8.dp)
                 ) {
-                    LiquidGlassTerminalSheet(
+                    TermuxLiquidGlassSheet(
                         isDark = palette.isDark,
                         primaryColor = palette.primary,
                         secondaryColor = palette.secondary,
+                        displayDir = formatTermuxDir(currentWorkdir),
+                        bootstrapReady = bootstrapReady,
                         logs = glassLogs,
                         listState = glassListState,
-                        cmdDraft = glassCmdDraft,
+                        cmdField = glassField,
                         busy = glassBusy,
-                        onCmdDraftChange = { glassCmdDraft = it },
+                        ctrlActive = ctrlActive,
+                        altActive = altActive,
+                        onCmdFieldChange = { newVal ->
+                            if (ctrlActive && newVal.text.length > glassField.text.length) {
+                                val added = newVal.text.lastOrNull()
+                                if (added != null && handleCtrlShortcut(added)) {
+                                    return@TermuxLiquidGlassSheet
+                                }
+                            }
+                            altActive = false
+                            glassField = newVal
+                        },
                         onRunCommand = { cmd ->
-                            glassCmdDraft = ""
+                            glassField = TextFieldValue("")
                             executeGlassCommand(cmd)
                         },
+                        onExtraKey = { key ->
+                            when (key) {
+                                "ESC" -> {
+                                    ctrlActive = false
+                                    altActive = false
+                                    glassField = TextFieldValue("")
+                                }
+                                "TAB" -> autocompleteTab()
+                                "CTRL" -> ctrlActive = !ctrlActive
+                                "ALT" -> altActive = !altActive
+                                "^C" -> cancelRunningCommand()
+                                "^L" -> {
+                                    glassLogs.clear()
+                                    ctrlActive = false
+                                }
+                                "^D" -> {
+                                    ctrlActive = false
+                                    glassTerminalOpen = false
+                                }
+                                "HOME" -> glassField = glassField.copy(selection = TextRange(0))
+                                "END" -> glassField = glassField.copy(selection = TextRange(glassField.text.length))
+                                "LEFT" -> {
+                                    val pos = (glassField.selection.start - 1).coerceAtLeast(0)
+                                    glassField = glassField.copy(selection = TextRange(pos))
+                                }
+                                "RIGHT" -> {
+                                    val pos = (glassField.selection.start + 1).coerceAtMost(glassField.text.length)
+                                    glassField = glassField.copy(selection = TextRange(pos))
+                                }
+                                "UP" -> {
+                                    if (cmdHistory.isNotEmpty()) {
+                                        val nextIdx = if (historyCursor == -1) cmdHistory.lastIndex else (historyCursor - 1).coerceAtLeast(0)
+                                        historyCursor = nextIdx
+                                        val hist = cmdHistory[nextIdx]
+                                        glassField = TextFieldValue(hist, TextRange(hist.length))
+                                    }
+                                }
+                                "DOWN" -> {
+                                    if (cmdHistory.isNotEmpty() && historyCursor != -1) {
+                                        if (historyCursor >= cmdHistory.lastIndex) {
+                                            historyCursor = -1
+                                            glassField = TextFieldValue("")
+                                        } else {
+                                            historyCursor++
+                                            val hist = cmdHistory[historyCursor]
+                                            glassField = TextFieldValue(hist, TextRange(hist.length))
+                                        }
+                                    }
+                                }
+                                "/", "-", "~", "|" -> insertAtCursor(key)
+                            }
+                        },
+                        onPasteToTerminal = {
+                            val clip = clipboard.getText()?.text.orEmpty()
+                            if (clip.isNotEmpty()) insertAtCursor(clip)
+                        },
+                        onOpenFullTermux = { termuxBridge.openTermuxActivity() },
                         onClose = { glassTerminalOpen = false }
                     )
                 }
@@ -536,7 +762,6 @@ fun HomeScreen(
                         }
                     }
 
-                    // Swipe-up / tap hint pill to reveal Liquid Glass Terminal
                     val pillBg = if (palette.isDark) Color(0x14FFFFFF) else Color(0x10000000)
                     Row(
                         modifier = Modifier
@@ -569,7 +794,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "^  >_ swipe for liquid glass",
+                            text = "^  >_ swipe for termux",
                             style = H4XTypography.statusMono.copy(letterSpacing = 1.4.sp),
                             color = palette.secondary
                         )
@@ -583,8 +808,7 @@ fun HomeScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(palette.secondary.copy(alpha = 0.10f))
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .padding(bottom = 2.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(
@@ -644,12 +868,11 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
-            // Bottom live call controls + borderless frosted text/YouTube link bar
             if (inSession) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 10.dp),
+                        .padding(bottom = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -676,12 +899,13 @@ fun HomeScreen(
                 }
             }
 
+            // Bottom AI ask/link bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
                     .background(palette.secondary.copy(alpha = 0.14f))
-                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -745,46 +969,60 @@ fun HomeScreen(
 }
 
 @Composable
-private fun LiquidGlassTerminalSheet(
+private fun TermuxLiquidGlassSheet(
     isDark: Boolean,
     primaryColor: Color,
     secondaryColor: Color,
+    displayDir: String,
+    bootstrapReady: Boolean,
     logs: List<GlassLogEntry>,
-    listState: androidx.compose.foundation.lazy.LazyListState,
-    cmdDraft: String,
+    listState: LazyListState,
+    cmdField: TextFieldValue,
     busy: Boolean,
-    onCmdDraftChange: (String) -> Unit,
+    ctrlActive: Boolean,
+    altActive: Boolean,
+    onCmdFieldChange: (TextFieldValue) -> Unit,
     onRunCommand: (String) -> Unit,
+    onExtraKey: (String) -> Unit,
+    onPasteToTerminal: () -> Unit,
+    onOpenFullTermux: () -> Unit,
     onClose: () -> Unit
 ) {
     val sheetBrush = if (isDark) {
         Brush.verticalGradient(
-            colors = listOf(Color(0xA614202E), Color(0x940C131C))
+            colors = listOf(Color(0xE0070B10), Color(0xEC030508))
         )
     } else {
         Brush.verticalGradient(
-            colors = listOf(Color(0xC2FFFFFF), Color(0xB0EEF3F8))
+            colors = listOf(Color(0xDEFFFFFF), Color(0xD4EDF2F7))
         )
     }
-    val headColor = if (isDark) Color(0xFF9EC0D4) else Color(0xFF3D5266)
-    val chipBg = if (isDark) Color(0x18FFFFFF) else Color(0x12000000)
-    val chipFg = if (isDark) Color(0xFFD6EDF8) else Color(0xFF1C2D3D)
-    val cmdRowBg = if (isDark) Color(0x48000000) else Color(0x14000000)
+
+    val dirColor = if (isDark) Color(0xFF38BDF8) else Color(0xFF0284C7)
+    val dollarColor = if (isDark) Color(0xFF4ADE80) else Color(0xFF15803D)
+    val termTextColor = if (isDark) Color(0xFFE5EDF5) else Color(0xFF0F172A)
+    val errColor = Color(0xFFF87171)
+    val infoColor = if (isDark) Color(0xFF67E8F9) else Color(0xFF0E7490)
+    val chipBg = if (isDark) Color(0x1CFFFFFF) else Color(0x14000000)
+    val keyBg = if (isDark) Color(0xFF131922) else Color(0xFFE2E8F0)
+    val keyActiveBg = if (isDark) Color(0xFF164E63) else Color(0xFF0891B2)
+    val keyActiveFg = if (isDark) Color(0xFF67E8F9) else Color.White
     val handleColor = if (isDark) Color(0x48FFFFFF) else Color(0x33000000)
+
     val monoStyle = TextStyle(
         fontFamily = FontFamily.Monospace,
-        fontSize = 12.sp,
+        fontSize = 12.5.sp,
         lineHeight = 18.sp
     )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(sheetBrush)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        // Drag handle + header (swipe down to hide)
+        // Drag handle + Termux header with current home/dir + Full Termux + Hide
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -808,35 +1046,103 @@ private fun LiquidGlassTerminalSheet(
                     .clip(RoundedCornerShape(99.dp))
                     .background(handleColor)
             )
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(7.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = if (busy) "termux · running" else "termux",
+                        style = monoStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                        color = dollarColor
+                    )
+                    Text(
+                        text = displayDir,
+                        style = monoStyle.copy(fontSize = 11.sp),
+                        color = dirColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(chipBg)
+                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "full",
+                        style = monoStyle.copy(fontSize = 10.5.sp),
+                        color = dirColor,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(chipBg)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onOpenFullTermux
+                            )
+                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
+                    Text(
+                        text = "hide",
+                        style = monoStyle.copy(fontSize = 10.5.sp),
+                        color = primaryColor,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(chipBg)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onClose
+                            )
+                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+
+        if (!bootstrapReady) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0x2EF5A524))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = if (busy) ">_ liquid glass · running..." else ">_ liquid glass · termux + ai",
-                    style = H4XTypography.statusMono.copy(fontSize = 11.sp, letterSpacing = 1.1.sp),
-                    color = headColor
+                    text = "Termux packages not initialized yet.",
+                    style = monoStyle.copy(fontSize = 11.sp),
+                    color = Color(0xFFFCD34D),
+                    modifier = Modifier.weight(1f)
                 )
                 Text(
-                    text = "hide",
-                    style = H4XTypography.statusMono.copy(fontSize = 10.sp, letterSpacing = 1.1.sp),
-                    color = primaryColor,
+                    text = "setup now",
+                    style = monoStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                    color = Color(0xFF0B0F14),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(chipBg)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFFFBBF24))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
-                            onClick = onClose
+                            onClick = onOpenFullTermux
                         )
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
             }
         }
 
-        // Output scroll area
+        // Terminal Scrollback Output
         LazyColumn(
             state = listState,
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -846,98 +1152,177 @@ private fun LiquidGlassTerminalSheet(
                 .padding(vertical = 4.dp)
         ) {
             items(logs, key = { it.id }) { entry ->
-                val color = when (entry.kind) {
-                    GlassLogKind.COMMAND -> primaryColor
-                    GlassLogKind.STDOUT -> if (isDark) Color(0xFFD7E3EE) else Color(0xFF141B22)
-                    GlassLogKind.STDERR -> Color(0xFFFF7C80)
-                    GlassLogKind.INFO -> if (isDark) Color(0xFF53D9F5) else Color(0xFF0E7490)
+                when (entry.kind) {
+                    GlassLogKind.COMMAND -> {
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(color = dirColor, fontWeight = FontWeight.Medium)) {
+                                    append(entry.promptDir)
+                                }
+                                withStyle(SpanStyle(color = dollarColor, fontWeight = FontWeight.Bold)) {
+                                    append(" $ ")
+                                }
+                                withStyle(SpanStyle(color = primaryColor)) {
+                                    append(entry.text)
+                                }
+                            },
+                            style = monoStyle
+                        )
+                    }
+                    GlassLogKind.STDOUT -> Text(text = entry.text, style = monoStyle, color = termTextColor)
+                    GlassLogKind.STDERR -> Text(text = entry.text, style = monoStyle, color = errColor)
+                    GlassLogKind.INFO -> Text(text = entry.text, style = monoStyle, color = infoColor)
                 }
-                Text(
-                    text = entry.text,
-                    style = monoStyle,
-                    color = color
-                )
             }
         }
 
-        // Quick command chips
+        // Live Termux Prompt Row (~ $ command)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(vertical = 6.dp),
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (isDark) Color(0xAA0E141D) else Color(0x14000000))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            listOf("ls", "whoami", "pwd", "uname -a", "pkg list-installed", "clear").forEach { chip ->
-                Text(
-                    text = chip,
-                    style = monoStyle.copy(fontSize = 11.sp),
-                    color = chipFg,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(chipBg)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { onRunCommand(chip) }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                )
-            }
-        }
-
-        // Shell command input bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(cmdRowBg)
-                .padding(horizontal = 10.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
             Text(
-                text = "$",
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = dirColor, fontWeight = FontWeight.Medium)) {
+                        append(displayDir)
+                    }
+                    withStyle(SpanStyle(color = dollarColor, fontWeight = FontWeight.Bold)) {
+                        append(" $")
+                    }
+                },
                 style = monoStyle,
-                color = Color(0xFF4ADE80)
+                maxLines = 1
             )
             Box(modifier = Modifier.weight(1f)) {
-                if (cmdDraft.isEmpty()) {
+                if (cmdField.text.isEmpty()) {
                     Text(
-                        text = "run command or 'ai ...'",
+                        text = if (ctrlActive) "CTRL+ (c/l/d/u/a/e)" else "command or 'ai ...'",
                         style = monoStyle,
-                        color = secondaryColor,
+                        color = if (ctrlActive) keyActiveFg else secondaryColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 BasicTextField(
-                    value = cmdDraft,
-                    onValueChange = onCmdDraftChange,
+                    value = cmdField,
+                    onValueChange = onCmdFieldChange,
                     singleLine = true,
                     textStyle = monoStyle.copy(color = primaryColor),
-                    cursorBrush = SolidColor(primaryColor),
+                    cursorBrush = SolidColor(dollarColor),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(
                         onSend = {
-                            if (cmdDraft.isNotBlank()) onRunCommand(cmdDraft)
+                            if (cmdField.text.isNotBlank()) onRunCommand(cmdField.text)
                         }
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
             Text(
-                text = if (busy) "..." else "run",
-                style = H4XTypography.statusMono.copy(fontSize = 11.sp, letterSpacing = 1.2.sp),
-                color = primaryColor,
+                text = "paste",
+                style = monoStyle.copy(fontSize = 10.5.sp),
+                color = secondaryColor,
+                modifier = Modifier
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onPasteToTerminal
+                    )
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+            Text(
+                text = if (busy) "..." else "↵",
+                style = monoStyle.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                color = dollarColor,
                 modifier = Modifier
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) {
-                        if (cmdDraft.isNotBlank()) onRunCommand(cmdDraft)
+                        if (cmdField.text.isNotBlank()) onRunCommand(cmdField.text)
                     }
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             )
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Quick Ctrl & utility strip when needed or always accessible
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(bottom = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            listOf("^C", "^L", "^D", "ls -la", "pwd", "cd ~", "whoami", "clear").forEach { quick ->
+                val isCtrlBtn = quick.startsWith("^")
+                Text(
+                    text = quick,
+                    style = monoStyle.copy(fontSize = 10.5.sp),
+                    color = if (isCtrlBtn) keyActiveFg else termTextColor,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (isCtrlBtn) keyActiveBg else chipBg)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            if (isCtrlBtn) onExtraKey(quick) else onRunCommand(quick)
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        // Authentic Termux 2-Row Extra Keys Grid
+        val row1 = listOf("ESC", "/", "-", "~", "HOME", "UP", "END")
+        val row2 = listOf("TAB", "CTRL", "ALT", "|", "LEFT", "DOWN", "RIGHT")
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            listOf(row1, row2).forEach { keysRow ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    keysRow.forEach { key ->
+                        val active = (key == "CTRL" && ctrlActive) || (key == "ALT" && altActive)
+                        val display = when (key) {
+                            "UP" -> "↑"
+                            "DOWN" -> "↓"
+                            "LEFT" -> "←"
+                            "RIGHT" -> "→"
+                            else -> key
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (active) keyActiveBg else keyBg)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { onExtraKey(key) }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = display,
+                                style = monoStyle.copy(
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (active) keyActiveFg else termTextColor,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

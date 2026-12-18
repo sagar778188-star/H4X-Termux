@@ -3,6 +3,7 @@ package com.h4x.assistant.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Process
 import android.os.SystemClock
 import java.util.concurrent.LinkedBlockingQueue
@@ -10,11 +11,14 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 import kotlin.math.sqrt
+import kotlin.math.tanh
 
 /**
  * Receives 24 kHz mono 16-bit PCM chunks from Gemini Live, resamples cleanly to 16 kHz
- * to match MicRecorder for hardware AEC, and streams with low-underrun prebuffering.
+ * to match MicRecorder for hardware AEC, applies soft-limited loudness gain, and streams
+ * with low-underrun prebuffering.
  */
 class PcmPlayer(
     private val onLevel: (Float) -> Unit,
@@ -35,46 +39,23 @@ class PcmPlayer(
     private var prevSample = 0
     private var hasPrevSample = false
 
+    @Volatile
+    private var requestedUsageFlag: Boolean? = null
+    private var currentUsageFlag: Boolean = false
     private var track: AudioTrack? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
     private var playThread: Thread? = null
 
     fun start(useCommunicationUsage: Boolean = false) {
         if (running.get()) return
-        val minBuf = AudioTrack.getMinBufferSize(
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(SAMPLE_RATE / 5)
+        currentUsageFlag = useCommunicationUsage
+        requestedUsageFlag = null
 
-        val bufferSizeBytes = maxOf(minBuf * 3, TARGET_BUFFER_BYTES)
-
-        val attrs = AudioAttributes.Builder()
-            .setUsage(
-                if (useCommunicationUsage) {
-                    AudioAttributes.USAGE_VOICE_COMMUNICATION
-                } else {
-                    AudioAttributes.USAGE_MEDIA
-                }
-            )
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .build()
-
-        val format = AudioFormat.Builder()
-            .setSampleRate(SAMPLE_RATE)
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-            .build()
-
-        val audioTrack = AudioTrack.Builder()
-            .setAudioAttributes(attrs)
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(bufferSizeBytes)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE)
-            .build()
-
+        val audioTrack = buildAudioTrack(useCommunicationUsage)
         audioTrack.play()
         track = audioTrack
+        attachLoudnessEnhancer(audioTrack, useCommunicationUsage)
+
         resetResampler()
         turnCompleted.set(false)
         running.set(true)
@@ -83,6 +64,12 @@ class PcmPlayer(
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             var emptySinceMs = 0L
             while (running.get()) {
+                val pendingUsage = requestedUsageFlag
+                if (pendingUsage != null && pendingUsage != currentUsageFlag) {
+                    requestedUsageFlag = null
+                    swapTrackUsage(pendingUsage)
+                }
+
                 val chunk = queue.poll(POLL_INTERVAL_MS, TimeUnit.MILLISECONDS)
                 if (chunk == null) {
                     if (activelyWriting.get()) {
@@ -108,17 +95,18 @@ class PcmPlayer(
                     continue
                 }
 
+                val activeTrack = track ?: continue
                 if (!activelyWriting.getAndSet(true)) {
                     onPlaybackStateChanged(true)
                     val burst = collectInitialBurst(chunk, currentGen)
                     for (item in burst) {
                         if (!running.get() || item.generation != generation.get()) break
                         onLevel(computeRmsLevel(item.pcm))
-                        writeChunk(audioTrack, item)
+                        writeChunk(activeTrack, item)
                     }
                 } else {
                     onLevel(computeRmsLevel(chunk.pcm))
-                    writeChunk(audioTrack, chunk)
+                    writeChunk(activeTrack, chunk)
                 }
             }
             onLevel(0f)
@@ -126,6 +114,89 @@ class PcmPlayer(
         }, "H4XPcmPlayer")
         playThread = thread
         thread.start()
+    }
+
+    fun reconfigureUsage(useCommunicationUsage: Boolean) {
+        if (!running.get()) return
+        requestedUsageFlag = useCommunicationUsage
+    }
+
+    private fun swapTrackUsage(useCommunicationUsage: Boolean) {
+        releaseEnhancer()
+        val old = track
+        track = null
+        if (old != null) {
+            runCatching {
+                old.pause()
+                old.flush()
+                old.stop()
+                old.release()
+            }
+        }
+        val replacement = buildAudioTrack(useCommunicationUsage)
+        replacement.play()
+        track = replacement
+        currentUsageFlag = useCommunicationUsage
+        attachLoudnessEnhancer(replacement, useCommunicationUsage)
+    }
+
+    private fun buildAudioTrack(useCommunicationUsage: Boolean): AudioTrack {
+        val minBuf = AudioTrack.getMinBufferSize(
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(SAMPLE_RATE / 5)
+
+        val bufferSizeBytes = maxOf(minBuf * 3, TARGET_BUFFER_BYTES)
+
+        val attrs = AudioAttributes.Builder()
+            .setUsage(
+                if (useCommunicationUsage) {
+                    AudioAttributes.USAGE_VOICE_COMMUNICATION
+                } else {
+                    AudioAttributes.USAGE_MEDIA
+                }
+            )
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+
+        val format = AudioFormat.Builder()
+            .setSampleRate(SAMPLE_RATE)
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .build()
+
+        return AudioTrack.Builder()
+            .setAudioAttributes(attrs)
+            .setAudioFormat(format)
+            .setBufferSizeInBytes(bufferSizeBytes)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE)
+            .build().apply {
+                setVolume(AudioTrack.getMaxVolume())
+            }
+    }
+
+    private fun attachLoudnessEnhancer(audioTrack: AudioTrack, useCommunicationUsage: Boolean) {
+        releaseEnhancer()
+        runCatching {
+            val gainMb = if (useCommunicationUsage) LOUDNESS_GAIN_COMM_MB else LOUDNESS_GAIN_MEDIA_MB
+            loudnessEnhancer = LoudnessEnhancer(audioTrack.audioSessionId).apply {
+                setTargetGain(gainMb)
+                enabled = true
+            }
+        }
+    }
+
+    private fun releaseEnhancer() {
+        val le = loudnessEnhancer
+        loudnessEnhancer = null
+        if (le != null) {
+            runCatching {
+                le.enabled = false
+                le.release()
+            }
+        }
     }
 
     fun enqueue(pcmBytes: ByteArray) {
@@ -188,6 +259,7 @@ class PcmPlayer(
         queue.clear()
         runCatching { playThread?.join(500) }
         playThread = null
+        releaseEnhancer()
         val t = track
         track = null
         if (t != null) {
@@ -264,21 +336,22 @@ class PcmPlayer(
             var pos = if (hasPrevSample) resamplePhase else 0.0
 
             while (pos < inCount - 1.0 && outIdx < maxOut) {
-                val sampleVal = if (pos < 0.0) {
+                val raw = if (pos < 0.0) {
                     val frac = pos + 1.0
                     val s0 = prevSample
                     val s1 = readSample(0)
-                    (s0 + frac * (s1 - s0)).toInt()
+                    s0 + frac * (s1 - s0)
                 } else {
                     val idx = pos.toInt()
                     val frac = pos - idx
                     val s0 = readSample(idx)
                     val s1 = readSample(idx + 1)
-                    (s0 + frac * (s1 - s0)).toInt()
-                }.coerceIn(-32768, 32767)
+                    s0 + frac * (s1 - s0)
+                }
+                val boosted = softBoostSample(raw)
 
-                out[outIdx * 2] = (sampleVal and 0xFF).toByte()
-                out[outIdx * 2 + 1] = ((sampleVal shr 8) and 0xFF).toByte()
+                out[outIdx * 2] = (boosted and 0xFF).toByte()
+                out[outIdx * 2 + 1] = ((boosted shr 8) and 0xFF).toByte()
                 outIdx++
                 pos += RESAMPLE_STEP
             }
@@ -289,6 +362,18 @@ class PcmPlayer(
 
             return if (outIdx == maxOut) out else out.copyOf(outIdx * 2)
         }
+    }
+
+    private fun softBoostSample(rawSample: Double): Int {
+        val norm = (rawSample / 32768.0) * PCM_GAIN
+        val absNorm = abs(norm)
+        val limited = if (absNorm <= SOFT_KNEE) {
+            norm
+        } else {
+            val sign = if (norm >= 0.0) 1.0 else -1.0
+            sign * (SOFT_KNEE + SOFT_HEADROOM * tanh((absNorm - SOFT_KNEE) / SOFT_HEADROOM))
+        }
+        return (limited * 32767.0).toInt().coerceIn(-32768, 32767)
     }
 
     private fun computeRmsLevel(pcm: ByteArray): Float {
@@ -305,12 +390,17 @@ class PcmPlayer(
             i += 2
         }
         val rms = sqrt(sumSq / samples).toFloat()
-        return (rms * 3.6f).coerceIn(0f, 1f)
+        return (rms * 2.4f).coerceIn(0f, 1f)
     }
 
     companion object {
         const val SAMPLE_RATE = 16_000
         private const val RESAMPLE_STEP = 1.5 // 24000 / 16000
+        private const val PCM_GAIN = 2.6
+        private const val SOFT_KNEE = 0.75
+        private const val SOFT_HEADROOM = 0.23
+        private const val LOUDNESS_GAIN_COMM_MB = 1100
+        private const val LOUDNESS_GAIN_MEDIA_MB = 850
         private const val TARGET_BUFFER_BYTES = SAMPLE_RATE * 2 * 200 / 1000 // 200 ms @ 16 kHz mono
         private const val PREBUFFER_BYTES = SAMPLE_RATE * 2 * 50 / 1000 // 50 ms jitter prebuffer
         private const val PREBUFFER_MAX_WAIT_MS = 50L
