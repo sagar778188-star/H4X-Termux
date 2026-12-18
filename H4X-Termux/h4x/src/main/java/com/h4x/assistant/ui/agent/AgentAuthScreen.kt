@@ -253,9 +253,41 @@ fun AgentAuthScreen(
                     style = H4XTypography.bodyLight.copy(fontSize = 12.5.sp),
                     color = palette.secondary
                 )
+                if (editingProvider == AiProvider.GEMINI) {
+                    Text(
+                        text = "Separate from H4X Voice API key. Signs into your Google account via official Gemini CLI OAuth (Antigravity 'agy' hub requires AntiGem/desktop private runtime).",
+                        style = H4XTypography.statusMono.copy(fontSize = 9.5.sp, letterSpacing = 0.4.sp),
+                        color = palette.secondary.copy(alpha = 0.85f)
+                    )
+                }
+
+                val oauthBtnLabel = when (editingProvider) {
+                    AiProvider.GEMINI -> "login with google account"
+                    AiProvider.OPENAI -> "login with chatgpt account"
+                    AiProvider.ANTHROPIC -> "login with claude account"
+                    AiProvider.CUSTOM -> "login opencode cli"
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AuthActionChip(oauthBtnLabel, cyanAccent, cyanAccent.copy(alpha = 0.18f)) {
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                termuxBridge.runCommand(editingProvider.termuxInstallHint, background = false)
+                            }
+                            authStore.refresh()
+                        }
+                        feedbackMsg = "opened Termux for ${editingProvider.displayName} account login"
+                    }
+                    AuthActionChip("re-check auth", palette.secondary, palette.secondary.copy(alpha = 0.12f)) {
+                        authStore.refresh()
+                        feedbackMsg = "refreshed Termux CLI auth status"
+                    }
+                }
 
                 AuthInputField(
-                    label = "api key (saved locally with encryptedsharedpreferences)",
+                    label = "or separate api key (isolated from voice key)",
                     placeholder = if (activeSnap.maskedKey == "not set") "paste api key..." else "saved: ${activeSnap.maskedKey} (enter to replace)",
                     value = keyDraft,
                     onValueChange = { keyDraft = it },
@@ -340,25 +372,6 @@ fun AgentAuthScreen(
                         authStore.clearProvider(editingProvider)
                         keyDraft = ""
                         feedbackMsg = "cleared ${editingProvider.displayName}"
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AuthActionChip("termux cli login", cyanAccent, cyanAccent.copy(alpha = 0.16f)) {
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                termuxBridge.runCommand(editingProvider.termuxInstallHint, background = false)
-                            }
-                            authStore.refresh()
-                        }
-                        feedbackMsg = "launched ${editingProvider.displayName} CLI login in Termux"
-                    }
-                    AuthActionChip("re-check cli", palette.secondary, palette.secondary.copy(alpha = 0.12f)) {
-                        authStore.refresh()
-                        feedbackMsg = "checked local Termux CLI login files"
                     }
                 }
             }

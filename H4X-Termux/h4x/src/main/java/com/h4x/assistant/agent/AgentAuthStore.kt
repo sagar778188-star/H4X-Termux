@@ -28,26 +28,26 @@ class AgentAuthStore(context: Context) {
     ) {
         GEMINI(
             id = "gemini",
-            displayName = "Google / Gemini",
-            subtitle = "Gemini REST API or Gemini CLI OAuth",
+            displayName = "Google / Gemini CLI",
+            subtitle = "Google Account OAuth (separate from H4X voice key) or optional API key",
             defaultModel = "gemini-2.5-flash",
             availableModels = listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"),
             defaultEndpoint = "https://generativelanguage.googleapis.com/v1beta/models",
-            termuxInstallHint = "pkg install -y nodejs-lts git && npm i -g @google/gemini-cli && gemini"
+            termuxInstallHint = "export BROWSER=termux-open-url; command -v gemini >/dev/null 2>&1 || (pkg install -y nodejs-lts git && npm i -g @google/gemini-cli); gemini"
         ),
         OPENAI(
             id = "openai",
             displayName = "OpenAI / Codex",
-            subtitle = "OpenAI API Key or Codex CLI Login",
+            subtitle = "ChatGPT Account OAuth login or OpenAI API key",
             defaultModel = "gpt-4o-mini",
             availableModels = listOf("gpt-4o-mini", "gpt-4o", "o4-mini", "gpt-4.1-mini"),
             defaultEndpoint = "https://api.openai.com/v1",
-            termuxInstallHint = "pkg install -y nodejs-lts git && npm i -g @openai/codex && codex login"
+            termuxInstallHint = "export BROWSER=termux-open-url; command -v codex >/dev/null 2>&1 || (pkg install -y nodejs-lts git && npm i -g @openai/codex); codex login"
         ),
         ANTHROPIC(
             id = "anthropic",
             displayName = "Anthropic Claude",
-            subtitle = "Claude API Key or Claude Code CLI",
+            subtitle = "Claude Account OAuth login or Anthropic API key",
             defaultModel = "claude-3-5-haiku-latest",
             availableModels = listOf(
                 "claude-3-5-haiku-latest",
@@ -55,12 +55,12 @@ class AgentAuthStore(context: Context) {
                 "claude-3-7-sonnet-latest"
             ),
             defaultEndpoint = "https://api.anthropic.com/v1",
-            termuxInstallHint = "pkg install -y nodejs-lts git && npm i -g @anthropic-ai/claude-code && claude"
+            termuxInstallHint = "export BROWSER=termux-open-url; command -v claude >/dev/null 2>&1 || (pkg install -y nodejs-lts git && npm i -g @anthropic-ai/claude-code); claude"
         ),
         CUSTOM(
             id = "custom",
             displayName = "OpenCode / Custom",
-            subtitle = "OpenAI-compatible URL (OpenRouter, Ollama, DeepSeek)",
+            subtitle = "OpenCode CLI login or custom OpenAI-compatible URL",
             defaultModel = "deepseek/deepseek-chat",
             availableModels = listOf(
                 "deepseek/deepseek-chat",
@@ -68,7 +68,7 @@ class AgentAuthStore(context: Context) {
                 "llama3.2"
             ),
             defaultEndpoint = "https://openrouter.ai/api/v1",
-            termuxInstallHint = "pkg install -y nodejs-lts git && npm i -g opencode-ai && opencode"
+            termuxInstallHint = "export BROWSER=termux-open-url; command -v opencode >/dev/null 2>&1 || (pkg install -y nodejs-lts git && npm i -g opencode-ai); opencode auth login"
         );
 
         companion object {
@@ -104,7 +104,6 @@ class AgentAuthStore(context: Context) {
     )
 
     private val appContext = context.applicationContext
-    private val voicePrefs = H4XPreferences(appContext)
 
     private val securePrefs: SharedPreferences by lazy {
         runCatching {
@@ -139,12 +138,8 @@ class AgentAuthStore(context: Context) {
     }
 
     fun getApiKey(provider: AiProvider): String {
-        val own = securePrefs.getString(keyForToken(provider), null)?.trim().orEmpty()
-        if (own.isNotEmpty()) return own
-        if (provider == AiProvider.GEMINI) {
-            return voicePrefs.getApiKey().orEmpty()
-        }
-        return ""
+        // Strictly kept separate from the voice assistant API key in H4XPreferences.
+        return securePrefs.getString(keyForToken(provider), null)?.trim().orEmpty()
     }
 
     fun saveProviderConfig(
@@ -262,6 +257,7 @@ class AgentAuthStore(context: Context) {
             AiProvider.ANTHROPIC -> File("$home/.claude/.credentials.json").exists() ||
                 File("$home/.claude.json").exists()
             AiProvider.CUSTOM -> File("$home/.config/opencode").exists() ||
+                File("$home/.local/share/opencode/auth.json").exists() ||
                 File("$home/.local/share/opencode").exists()
         }
     }

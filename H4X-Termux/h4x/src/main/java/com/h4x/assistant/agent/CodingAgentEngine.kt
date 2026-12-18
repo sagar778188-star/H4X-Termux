@@ -69,14 +69,15 @@ class CodingAgentEngine(
 
         val systemPrompt = buildSystemPrompt(agentMode, projectDir)
 
-        val rawResult = if (apiKey.isNotBlank() || provider == AiProvider.CUSTOM) {
+        val isLocalServer = provider == AiProvider.CUSTOM && endpoint.startsWith("http://127.0.0.1")
+        val rawResult = if (apiKey.isNotBlank() || isLocalServer) {
             when (provider) {
                 AiProvider.GEMINI -> callGeminiRest(apiKey, model, endpoint, systemPrompt, history, userPrompt)
                 AiProvider.ANTHROPIC -> callAnthropicRest(apiKey, model, endpoint, systemPrompt, history, userPrompt)
                 AiProvider.OPENAI, AiProvider.CUSTOM -> callOpenAiCompatible(apiKey, model, endpoint, systemPrompt, history, userPrompt)
             }
         } else {
-            callTermuxCliFallback(provider, systemPrompt, userPrompt, projectDir)
+            callTermuxCliFallback(provider, model, systemPrompt, userPrompt, projectDir)
         }
 
         return rawResult.fold(
@@ -300,18 +301,26 @@ class CodingAgentEngine(
 
     private fun callTermuxCliFallback(
         provider: AiProvider,
+        model: String,
         systemPrompt: String,
         userPrompt: String,
         projectDir: String
     ): Result<String> = runCatching {
         val safePrompt = "$systemPrompt\n\nUser request: $userPrompt".replace("'", "'\\''")
+        val safeModel = model.replace("'", "'\\''")
         val cmd = when (provider) {
-            AiProvider.GEMINI -> "gemini -p '$safePrompt'"
+            AiProvider.GEMINI -> "gemini -m '$safeModel' -p '$safePrompt'"
             AiProvider.OPENAI -> "codex exec '$safePrompt'"
-            AiProvider.ANTHROPIC -> "claude -p '$safePrompt'"
+            AiProvider.ANTHROPIC -> "claude -p '$safePrompt' --model '$safeModel'"
             AiProvider.CUSTOM -> "opencode run '$safePrompt'"
         }
-        val res = termuxBridge.runCommand(cmd, background = true, workdir = projectDir, silent = true)
+        val res = termuxBridge.runCommand(
+            command = cmd,
+            background = true,
+            workdir = projectDir,
+            silent = true,
+            timeoutMs = 75_000L
+        )
         if (res.get("ok")?.asBoolean != true) {
             error(res.get("hint")?.asString ?: "Termux CLI call failed.")
         }
