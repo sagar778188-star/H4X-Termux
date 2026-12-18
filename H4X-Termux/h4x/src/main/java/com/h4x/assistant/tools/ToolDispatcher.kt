@@ -180,9 +180,7 @@ class ToolDispatcher(
                 background = args.bool("background", true)
             )
             "termux_type" -> {
-                if (context.packageName == TermuxBridge.TERMUX_PACKAGE &&
-                    java.io.File(TermuxBridge.TERMUX_BASH).exists()
-                ) {
+                if (termuxBridge.diagnoseStatus().bootstrapReady) {
                     termuxBridge.runCommand(
                         command = args.str("command"),
                         background = false
