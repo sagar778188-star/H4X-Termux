@@ -298,6 +298,12 @@ class GeminiLiveClient(
             })
             add("inputAudioTranscription", JsonObject())
             add("outputAudioTranscription", JsonObject())
+            add("contextWindowCompression", JsonObject().apply {
+                addProperty("triggerTokens", 12000)
+                add("slidingWindow", JsonObject().apply {
+                    addProperty("targetTokens", 6000)
+                })
+            })
             if (includeTools) {
                 val toolEntry = JsonObject().apply {
                     add("functionDeclarations", ToolDeclarations.buildFunctionDeclarations())

@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var controller: H4XController
     private var showBatteryPrompt by mutableStateOf(false)
     private var showOverlayPrompt by mutableStateOf(false)
+    private var showAccessibilityPrompt by mutableStateOf(false)
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -83,6 +84,7 @@ class MainActivity : ComponentActivity() {
         controller.syncWakeWordServiceState()
         maybeShowBatteryPrompt()
         maybeShowOverlayPrompt()
+        maybeShowAccessibilityPrompt()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -260,6 +262,21 @@ class MainActivity : ComponentActivity() {
                             onDismiss = {
                                 controller.prefs.markOverlayPromptShown()
                                 showOverlayPrompt = false
+                                maybeShowAccessibilityPrompt()
+                            }
+                        )
+                    } else if (showAccessibilityPrompt) {
+                        PermissionPromptOverlay(
+                            title = "phone control (accessibility)",
+                            body = "Enable H4X Accessibility to see screens, type text, and send messages. On Android 13-15 APK installs, first tap App Info -> 3 dots -> Allow restricted settings.",
+                            onAllow = {
+                                controller.prefs.markAccessibilityPromptShown()
+                                showAccessibilityPrompt = false
+                                route = Route.ACCESSIBILITY_EXPLAINER
+                            },
+                            onDismiss = {
+                                controller.prefs.markAccessibilityPromptShown()
+                                showAccessibilityPrompt = false
                             }
                         )
                     }
@@ -306,6 +323,7 @@ class MainActivity : ComponentActivity() {
             controller.syncWakeWordServiceState()
             maybeShowBatteryPrompt()
             maybeShowOverlayPrompt()
+            maybeShowAccessibilityPrompt()
             H4XFloatingOverlayService.sync(this, controller.prefs.isFloatingOverlayEnabled())
         } else {
             permissionLauncher.launch(missing.toTypedArray())
@@ -345,6 +363,16 @@ class MainActivity : ComponentActivity() {
             showOverlayPrompt = true
         } else {
             controller.prefs.markOverlayPromptShown()
+        }
+    }
+
+    private fun maybeShowAccessibilityPrompt() {
+        if (showBatteryPrompt || showOverlayPrompt) return
+        if (controller.prefs.hasShownAccessibilityPrompt()) return
+        if (!com.h4x.assistant.service.H4XAccessibilityService.isEnabled(this)) {
+            showAccessibilityPrompt = true
+        } else {
+            controller.prefs.markAccessibilityPromptShown()
         }
     }
 

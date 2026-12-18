@@ -73,6 +73,10 @@ class LiveVoiceSession(
     @Volatile
     private var lastActivityMs: Long = SystemClock.elapsedRealtime()
     @Volatile
+    private var sessionStartedMs: Long = SystemClock.elapsedRealtime()
+    @Volatile
+    private var lastVisionFrameHash: Int = 0
+    @Volatile
     private var reconnectCount = 0
     @Volatile
     private var setupCompleted = false
@@ -264,6 +268,7 @@ class LiveVoiceSession(
                     setupTimeoutJob = null
                     reconnectCount = 0
                     lastTransientError = null
+                    sessionStartedMs = SystemClock.elapsedRealtime()
                     markActivity()
                     val buffered = ArrayList<ByteArray>()
                     synchronized(pendingAudioLock) {
@@ -427,10 +432,19 @@ class LiveVoiceSession(
         if (!prefs.isVisionEnabled()) return
         visionLoopJob = scope.launch {
             while (isActive && active.get() && prefs.isVisionEnabled()) {
-                if (setupCompleted && !toolRunning.get()) {
+                if (
+                    setupCompleted &&
+                    !toolRunning.get() &&
+                    !pcmPlayer.isPlaying() &&
+                    com.h4x.assistant.service.H4XAccessibilityService.instance != null
+                ) {
                     val frame = toolDispatcher.captureScreenJpegForVision()
                     if (frame != null && !toolRunning.get()) {
-                        client?.sendImageFrame(frame)
+                        val hash = frame.size * 31 + frame.contentHashCode()
+                        if (hash != lastVisionFrameHash) {
+                            lastVisionFrameHash = hash
+                            client?.sendImageFrame(frame)
+                        }
                     }
                 }
                 delay(VISION_FRAME_INTERVAL_MS)
@@ -443,11 +457,18 @@ class LiveVoiceSession(
         silenceWatchJob = scope.launch {
             while (isActive && active.get()) {
                 delay(1000L)
-                val idleMs = SystemClock.elapsedRealtime() - lastActivityMs
+                val now = SystemClock.elapsedRealtime()
+                val idleMs = now - lastActivityMs
+                val sessionAgeMs = now - sessionStartedMs
                 val busy = pcmPlayer.isPlaying() || toolRunning.get()
                 if (!busy && idleMs >= SILENCE_TIMEOUT_MS) {
                     stopInternal(notify = true)
                     break
+                }
+                // Proactively refresh the WebSocket between idle turns before 10-min latency buildup
+                if (!busy && setupCompleted && currentState == OrbState.LISTENING && sessionAgeMs >= SESSION_REFRESH_MS) {
+                    sessionStartedMs = now
+                    reconnectQuietly()
                 }
             }
         }
@@ -493,7 +514,8 @@ class LiveVoiceSession(
         private const val SETUP_TIMEOUT_MS = 18_000L
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.05f
         private const val ECHO_TAIL_MS = 320L
-        private const val VISION_FRAME_INTERVAL_MS = 2_500L
+        private const val VISION_FRAME_INTERVAL_MS = 7_500L
+        private const val SESSION_REFRESH_MS = 510_000L // 8.5 min proactive refresh while idle
         private const val MAX_PENDING_AUDIO_CHUNKS = 100 // ~2s of 20ms PCM
         private const val MAX_RECONNECTS = 2
         private val SILENCE_CHUNK = ByteArray(MicRecorder.CHUNK_BYTES)

@@ -63,7 +63,7 @@ class ScreenInspector(private val context: Context) {
 
     fun inspect(onScreenshot: ((ByteArray) -> Unit)? = null): JsonObject {
         val service = H4XAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+            ?: return accessibilityDisabledJson()
 
         val snap = runOnServiceThread(service) { captureSnapshot(service) }
             ?: return errorJson("no_screen", "Could not read active window.")
@@ -91,7 +91,7 @@ class ScreenInspector(private val context: Context) {
         onScreenshot: ((ByteArray) -> Unit)? = null
     ): JsonObject {
         val service = H4XAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+            ?: return accessibilityDisabledJson()
 
         val current = runOnServiceThread(service) { captureSnapshot(service) }
             ?: return errorJson("no_screen", "Active window unavailable.")
@@ -134,7 +134,7 @@ class ScreenInspector(private val context: Context) {
         onScreenshot: ((ByteArray) -> Unit)? = null
     ): JsonObject {
         val service = H4XAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+            ?: return accessibilityDisabledJson()
 
         val current = runOnServiceThread(service) { captureSnapshot(service) }
             ?: return errorJson("no_screen", "Active window unavailable.")
@@ -173,7 +173,7 @@ class ScreenInspector(private val context: Context) {
         val service = H4XAccessibilityService.instance ?: return null
 
         val pkg = runOnServiceThread(service) {
-            service.rootInActiveWindow?.packageName?.toString().orEmpty()
+            findBestAppRoot(service)?.packageName?.toString().orEmpty()
         }.orEmpty()
         if (BlockedApps.isBlockedAppOrPackage(pkg, resolveAppLabel(pkg))) {
             return null
@@ -297,7 +297,7 @@ class ScreenInspector(private val context: Context) {
 
     fun tap(number: Int, label: String, mode: String, userConfirmed: Boolean): JsonObject {
         val service = H4XAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+            ?: return accessibilityDisabledJson()
 
         val prev = lastSnapshot
             ?: return errorJson("stale_screen", "Call inspect_screen before tapping.")
@@ -347,10 +347,7 @@ class ScreenInspector(private val context: Context) {
         clearFirst: Boolean
     ): JsonObject {
         val service = H4XAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
-
-        val prev = lastSnapshot
-            ?: return errorJson("stale_screen", "Call inspect_screen before typing.")
+            ?: return accessibilityDisabledJson()
 
         val current = runOnServiceThread(service) { captureSnapshot(service) }
             ?: return errorJson("no_screen", "Active window unavailable.")
@@ -358,36 +355,35 @@ class ScreenInspector(private val context: Context) {
         if (BlockedApps.isBlockedAppOrPackage(current.packageName, current.appName)) {
             return errorJson("blocked_app", "Sensitive app is blocked.")
         }
-        if (current.signature != prev.signature) {
-            lastSnapshot = current
-            return errorJson("stale_screen", "Screen changed since last inspect.")
-        }
 
-        val target = prev.elements.getOrNull(number - 1)
-            ?: return errorJson("stale_screen", "Element [$number] does not exist.")
-
-        if (!labelsMatch(target.label, label)) {
-            return errorJson("label_mismatch", "Element [$number] is '${target.label}', not '$label'.")
+        val prev = lastSnapshot
+        val target = when {
+            prev != null && prev.signature == current.signature -> {
+                prev.elements.getOrNull(number - 1)?.takeIf { labelsMatch(it.label, label) }
+            }
+            else -> null
         }
+            ?: current.elements.getOrNull(number - 1)?.takeIf { labelsMatch(it.label, label) }
+            ?: current.elements.firstOrNull { it.isEditable && labelsMatch(it.label, label) }
+            ?: current.elements.lastOrNull { it.isEditable }
+            ?: return errorJson("type_target_not_found", "No input field found on screen.")
 
         if (BlockedApps.isSensitiveTextInput(target.isPassword, target.label, text)) {
             return errorJson("blocked_text", "Typing passwords, PINs, or payment card numbers is blocked.")
         }
 
-        val acted = runOnServiceThread(service) {
-            performTypeOnNode(service, target, text, submit, clearFirst)
-        } ?: false
+        val acted = performTypeWithSettle(service, target, text, submit, clearFirst)
 
         if (!acted) {
             return errorJson("type_failed", "Could not type into '${target.label}'.")
         }
 
-        return settleAndRespond(service, prev.signature)
+        return settleAndRespond(service, current.signature)
     }
 
     fun scroll(direction: String, amount: String): JsonObject {
         val service = H4XAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+            ?: return accessibilityDisabledJson()
 
         val pre = runOnServiceThread(service) { captureSnapshot(service) }
             ?: return errorJson("no_screen", "Active window unavailable.")
@@ -409,7 +405,7 @@ class ScreenInspector(private val context: Context) {
 
     fun pressKey(key: String): JsonObject {
         val service = H4XAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+            ?: return accessibilityDisabledJson()
 
         val pre = runOnServiceThread(service) { captureSnapshot(service) }
         val preSig = pre?.signature.orEmpty()
@@ -421,7 +417,7 @@ class ScreenInspector(private val context: Context) {
                 "recents" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
                 "notifications" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
                 "enter" -> {
-                    val focused = service.rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    val focused = findBestAppRoot(service)?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                     if (focused != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
                     } else {
@@ -441,7 +437,7 @@ class ScreenInspector(private val context: Context) {
 
     fun waitAndInspect(ms: Long): JsonObject {
         val service = H4XAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+            ?: return accessibilityDisabledJson()
 
         val prevSig = lastSnapshot?.signature.orEmpty()
         val bounded = ms.coerceIn(200L, 2500L)
@@ -466,7 +462,7 @@ class ScreenInspector(private val context: Context) {
 
     fun termuxSendAndRead(command: String, submit: Boolean, waitMs: Long): JsonObject {
         val service = H4XAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+            ?: return accessibilityDisabledJson()
 
         val cmd = command.trim()
         if (cmd.isEmpty()) {
@@ -561,7 +557,7 @@ class ScreenInspector(private val context: Context) {
         onScreenshot: ((ByteArray) -> Unit)? = null
     ): JsonObject {
         val service = H4XAccessibilityService.instance
-            ?: return errorJson("accessibility_disabled", "Enable phone control in Settings.")
+            ?: return accessibilityDisabledJson()
 
         val message = text.trim()
         if (message.isEmpty()) {
@@ -580,8 +576,8 @@ class ScreenInspector(private val context: Context) {
         val screenH = metrics.heightPixels.coerceAtLeast(1)
 
         var inputBounds: Rect? = null
-        val typed = runOnServiceThread(service) {
-            val root = service.rootInActiveWindow ?: return@runOnServiceThread false
+        val clickedInput = runOnServiceThread(service) {
+            val root = findBestAppRoot(service) ?: return@runOnServiceThread false
             val inputNode = findChatInputNode(root, screenH) ?: return@runOnServiceThread false
             val r = Rect()
             inputNode.getBoundsInScreen(r)
@@ -595,24 +591,48 @@ class ScreenInspector(private val context: Context) {
 
             inputNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            true
+        } ?: false
+
+        if (!clickedInput) {
+            return errorJson(
+                "chat_input_not_found",
+                "Could not find the message box. Open the chat thread first."
+            )
+        }
+
+        Thread.sleep(140L)
+
+        val typed = runOnServiceThread(service) {
+            val liveRoot = findBestAppRoot(service) ?: return@runOnServiceThread false
+            val focusedInput = liveRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                ?.takeIf { !it.isPassword }
+                ?: findChatInputNode(liveRoot, screenH)
+                ?: return@runOnServiceThread false
+
+            val r = Rect()
+            focusedInput.getBoundsInScreen(r)
+            if (r.width() > 0 && r.height() > 0) {
+                inputBounds = r
+            }
             val setArgs = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, message)
             }
-            inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setArgs) ||
-                pasteViaClipboard(inputNode, message)
+            focusedInput.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setArgs) ||
+                pasteViaClipboard(focusedInput, message)
         } ?: false
 
         if (!typed) {
             return errorJson(
                 "chat_input_not_found",
-                "Could not find or type into the message box. Open the chat thread first."
+                "Found chat box, but could not type into it. Try tapping the text box once."
             )
         }
 
-        Thread.sleep(240L)
+        Thread.sleep(320L)
 
         val sendResult = runOnServiceThread(service) {
-            val root = service.rootInActiveWindow ?: return@runOnServiceThread Pair(false, null as Rect?)
+            val root = findBestAppRoot(service) ?: return@runOnServiceThread Pair(false, null as Rect?)
             val sendBtn = findSendButton(root, inputBounds, screenW, screenH)
             if (sendBtn != null) {
                 val r = Rect()
@@ -629,8 +649,17 @@ class ScreenInspector(private val context: Context) {
             val r = sendResult.second!!
             sent = dispatchTapCoordinate(service, r.centerX().toFloat(), r.centerY().toFloat(), false)
         }
+        if (!sent && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            sent = runOnServiceThread(service) {
+                val liveRoot = findBestAppRoot(service) ?: return@runOnServiceThread false
+                val target = liveRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+                    ?: findChatInputNode(liveRoot, screenH)
+                    ?: return@runOnServiceThread false
+                target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            } ?: false
+        }
         if (!sent && inputBounds != null) {
-            // Bottom-right fallback beside the chat input box (where Instagram shows the Send icon).
+            // Bottom-right fallback beside the chat input box (where Instagram/WhatsApp show Send).
             val fallbackX = (screenW * 0.91f)
             val fallbackY = inputBounds!!.centerY().toFloat()
             sent = dispatchTapCoordinate(service, fallbackX, fallbackY, false)
@@ -715,7 +744,7 @@ class ScreenInspector(private val context: Context) {
     }
 
     private fun captureSnapshot(service: H4XAccessibilityService): ScreenSnapshot? {
-        val root = service.rootInActiveWindow ?: return null
+        val root = findBestAppRoot(service) ?: return null
         val pkg = root.packageName?.toString().orEmpty()
         val appName = resolveAppLabel(pkg)
         val metrics = context.resources.displayMetrics
@@ -849,7 +878,7 @@ class ScreenInspector(private val context: Context) {
         target: InspectedElement,
         longPress: Boolean
     ): Boolean {
-        val root = service.rootInActiveWindow ?: return false
+        val root = findBestAppRoot(service) ?: return false
         val node = findMatchingNode(root, target)
         val actionId = if (longPress) {
             AccessibilityNodeInfo.ACTION_LONG_CLICK
@@ -871,38 +900,59 @@ class ScreenInspector(private val context: Context) {
         return service.dispatchGesture(gesture, null, null)
     }
 
-    private fun performTypeOnNode(
+    private fun performTypeWithSettle(
         service: H4XAccessibilityService,
         target: InspectedElement,
         text: String,
         submit: Boolean,
         clearFirst: Boolean
     ): Boolean {
-        val root = service.rootInActiveWindow ?: return false
-        val node = findMatchingNode(root, target) ?: return false
+        val focusedInitial = runOnServiceThread(service) {
+            val root = findBestAppRoot(service) ?: return@runOnServiceThread false
+            val node = findMatchingNode(root, target)
+                ?: root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isVisibleToUser && !it.isPassword }
+                ?: return@runOnServiceThread false
+            node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            true
+        } ?: false
+        if (!focusedInitial) return false
 
-        node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        Thread.sleep(130L)
 
-        if (clearFirst) {
-            val clearArgs = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+        return runOnServiceThread(service) {
+            val root = findBestAppRoot(service) ?: return@runOnServiceThread false
+            val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isVisibleToUser && !it.isPassword }
+                ?: findMatchingNode(root, target)
+                ?: return@runOnServiceThread false
+
+            if (clearFirst) {
+                val clearArgs = Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+                }
+                node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clearArgs)
             }
-            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clearArgs)
-        }
 
-        val setArgs = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-        }
-        var typed = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setArgs)
-        if (!typed) {
-            typed = pasteViaClipboard(node, text)
-        }
+            val setArgs = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+            }
+            var typed = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, setArgs)
+            if (!typed) {
+                typed = pasteViaClipboard(node, text)
+            }
 
-        if (typed && submit && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-        }
-        return typed
+            if (typed && submit) {
+                val entered = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+                } else {
+                    false
+                }
+                if (!entered) {
+                    findEnterButton(root)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                }
+            }
+            typed
+        } ?: false
     }
 
     private fun pasteViaClipboard(node: AccessibilityNodeInfo, text: String): Boolean {
@@ -1039,7 +1089,7 @@ class ScreenInspector(private val context: Context) {
         direction: String,
         amount: String
     ): Boolean {
-        val root = service.rootInActiveWindow ?: return false
+        val root = findBestAppRoot(service) ?: return false
         val scrollable = findFirstScrollable(root)
         val forward = direction == "down" || direction == "right"
         if (scrollable != null && amount != "page") {
@@ -1076,16 +1126,35 @@ class ScreenInspector(private val context: Context) {
         target: InspectedElement
     ): AccessibilityNodeInfo? {
         if (node == null) return null
-        val rect = Rect()
-        node.getBoundsInScreen(rect)
-        if (rect == target.bounds) {
-            return node
+        fun findExact(cur: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (cur == null) return null
+            val rect = Rect()
+            cur.getBoundsInScreen(rect)
+            if (rect == target.bounds) return cur
+            for (i in 0 until cur.childCount) {
+                val found = findExact(cur.getChild(i))
+                if (found != null) return found
+            }
+            return null
         }
-        for (i in 0 until node.childCount) {
-            val found = findMatchingNode(node.getChild(i), target)
-            if (found != null) return found
+        findExact(node)?.let { return it }
+
+        // Fallback if layout shifted slightly (e.g. keyboard open): match visible editable/labeled node
+        fun findByLabel(cur: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (cur == null || !cur.isVisibleToUser) return null
+            if (target.isEditable && cur.isEditable) return cur
+            val txt = cur.text?.toString().orEmpty()
+                .ifBlank { cur.contentDescription?.toString().orEmpty() }
+            if (target.label != "(no label)" && txt.isNotBlank() && labelsMatch(target.label, txt)) {
+                return cur
+            }
+            for (i in 0 until cur.childCount) {
+                val found = findByLabel(cur.getChild(i))
+                if (found != null) return found
+            }
+            return null
         }
-        return null
+        return findByLabel(node)
     }
 
     private fun findFirstScrollable(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
@@ -1211,6 +1280,32 @@ class ScreenInspector(private val context: Context) {
             val info = pm.getApplicationInfo(pkg, 0)
             pm.getApplicationLabel(info).toString()
         }.getOrDefault(pkg)
+    }
+
+    private fun findBestAppRoot(service: H4XAccessibilityService): AccessibilityNodeInfo? {
+        val activeRoot = runCatching { service.rootInActiveWindow }.getOrNull()
+        val selfPkg = context.packageName
+        val appWindows = runCatching { service.windows }.getOrNull().orEmpty()
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+
+        val externalTop = appWindows.firstOrNull { win ->
+            val pkg = win.root?.packageName?.toString()
+            !pkg.isNullOrBlank() && pkg != selfPkg
+        }?.root
+
+        if (activeRoot != null && activeRoot.packageName?.toString() != selfPkg) {
+            return activeRoot
+        }
+        return externalTop ?: activeRoot ?: appWindows.firstOrNull()?.root
+    }
+
+    private fun accessibilityDisabledJson(): JsonObject {
+        val msg = if (H4XAccessibilityService.isEnabled(context)) {
+            "Phone control (Accessibility) was temporarily disconnected by Android/Realme. Toggle H4X off and back on in Settings -> Accessibility."
+        } else {
+            "Phone control (Accessibility) is OFF. Ask the user to enable H4X in Settings -> phone control."
+        }
+        return errorJson("accessibility_disabled", msg)
     }
 
     private fun errorJson(error: String, hint: String): JsonObject {

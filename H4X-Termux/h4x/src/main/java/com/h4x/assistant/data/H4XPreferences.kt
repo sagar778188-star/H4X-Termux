@@ -193,6 +193,12 @@ class H4XPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_OVERLAY_PROMPT_SHOWN, true).apply()
     }
 
+    fun hasShownAccessibilityPrompt(): Boolean = prefs.getBoolean(KEY_ACCESSIBILITY_PROMPT_SHOWN, false)
+
+    fun markAccessibilityPromptShown() {
+        prefs.edit().putBoolean(KEY_ACCESSIBILITY_PROMPT_SHOWN, true).apply()
+    }
+
     private fun refreshKeyFlows() {
         _maskedApiKeyFlow.value = computeMaskedKey()
         _hasApiKeyFlow.value = !getApiKey().isNullOrBlank()
@@ -225,5 +231,6 @@ class H4XPreferences(context: Context) {
         private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"
         private const val KEY_FLOATING_OVERLAY = "floating_overlay_enabled"
         private const val KEY_OVERLAY_PROMPT_SHOWN = "overlay_prompt_shown"
+        private const val KEY_ACCESSIBILITY_PROMPT_SHOWN = "accessibility_prompt_shown"
     }
 }
