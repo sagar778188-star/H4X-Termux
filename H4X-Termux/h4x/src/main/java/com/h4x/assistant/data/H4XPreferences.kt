@@ -9,23 +9,28 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Manages user settings and stores the Gemini API key exclusively in EncryptedSharedPreferences.
+ * Manages user settings and stores the Gemini API key in EncryptedSharedPreferences
+ * with a safe private-prefs fallback if Android Keystore fails on OEM devices.
  */
 class H4XPreferences(context: Context) {
 
     private val appContext = context.applicationContext
 
     private val securePrefs: SharedPreferences by lazy {
-        val masterKey = MasterKey.Builder(appContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            appContext,
-            SECURE_PREFS_NAME,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
+        runCatching {
+            val masterKey = MasterKey.Builder(appContext)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build()
+            EncryptedSharedPreferences.create(
+                appContext,
+                SECURE_PREFS_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            )
+        }.getOrElse {
+            appContext.getSharedPreferences(SECURE_FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
+        }
     }
 
     private val prefs: SharedPreferences =
@@ -55,7 +60,12 @@ class H4XPreferences(context: Context) {
     private val _userNameFlow = MutableStateFlow(getUserName())
     val userNameFlow: StateFlow<String> = _userNameFlow.asStateFlow()
 
-    fun getApiKey(): String? = securePrefs.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
+    fun getApiKey(): String? = runCatching {
+        securePrefs.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
+    }.getOrElse {
+        appContext.getSharedPreferences(SECURE_FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
+    }
 
     fun setApiKey(rawKey: String) {
         val cleaned = rawKey.trim()
@@ -63,12 +73,21 @@ class H4XPreferences(context: Context) {
             clearApiKey()
             return
         }
-        securePrefs.edit().putString(KEY_API_KEY, cleaned).apply()
+        runCatching {
+            securePrefs.edit().putString(KEY_API_KEY, cleaned).apply()
+        }.onFailure {
+            appContext.getSharedPreferences(SECURE_FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_API_KEY, cleaned).apply()
+        }
         refreshKeyFlows()
     }
 
     fun clearApiKey() {
-        securePrefs.edit().remove(KEY_API_KEY).apply()
+        runCatching { securePrefs.edit().remove(KEY_API_KEY).apply() }
+        runCatching {
+            appContext.getSharedPreferences(SECURE_FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().remove(KEY_API_KEY).apply()
+        }
         refreshKeyFlows()
     }
 
@@ -152,6 +171,7 @@ class H4XPreferences(context: Context) {
 
     companion object {
         private const val SECURE_PREFS_NAME = "h4x_secure_prefs"
+        private const val SECURE_FALLBACK_PREFS_NAME = "h4x_secure_fallback"
         private const val SETTINGS_PREFS_NAME = "h4x_settings"
         private const val KEY_API_KEY = "gemini_api_key"
         private const val KEY_VOICE = "selected_voice"

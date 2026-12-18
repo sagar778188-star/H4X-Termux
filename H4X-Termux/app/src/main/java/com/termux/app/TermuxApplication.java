@@ -60,16 +60,24 @@ public class TermuxApplication extends Application {
             }
 
             // Setup termux-am-socket server
-            TermuxAmSocketServer.setupTermuxAmSocketServer(context);
+            try {
+                TermuxAmSocketServer.setupTermuxAmSocketServer(context);
+            } catch (Throwable t) {
+                Logger.logStackTraceWithMessage(LOG_TAG, "Failed to setup TermuxAmSocketServer", t);
+            }
         } else {
             Logger.logErrorExtended(LOG_TAG, "Termux files directory is not accessible\n" + error);
         }
 
         // Init TermuxShellEnvironment constants and caches after everything has been setup including termux-am-socket server
-        TermuxShellEnvironment.init(this);
+        try {
+            TermuxShellEnvironment.init(this);
 
-        if (isTermuxFilesDirectoryAccessible) {
-            TermuxShellEnvironment.writeEnvironmentToFile(this);
+            if (isTermuxFilesDirectoryAccessible) {
+                TermuxShellEnvironment.writeEnvironmentToFile(this);
+            }
+        } catch (Throwable t) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to init TermuxShellEnvironment", t);
         }
     }
 

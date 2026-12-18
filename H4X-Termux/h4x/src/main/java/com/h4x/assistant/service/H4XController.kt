@@ -86,12 +86,12 @@ class H4XController private constructor(context: Context) {
         val shouldRun = prefs.isWakeWordEnabled() && hasRecordAudioPermission()
         if (shouldRun) {
             val intent = Intent(appContext, H4XForegroundService::class.java)
-            ContextCompat.startForegroundService(appContext, intent)
-            ensureWakeListeningIfStandby()
+            runCatching { ContextCompat.startForegroundService(appContext, intent) }
+                .onFailure { ensureWakeListeningIfStandby() }
         } else {
             stopWakeWordOnly()
             if (activeSession == null) {
-                appContext.stopService(Intent(appContext, H4XForegroundService::class.java))
+                runCatching { appContext.stopService(Intent(appContext, H4XForegroundService::class.java)) }
             }
         }
     }

@@ -104,15 +104,14 @@ class LiveVoiceSession(
                 }
             }
         }
-        val useComm = audioRouter.shouldUseCommunicationMode()
-        audioRouter.acquire(useCommunicationMode = useComm)
-        ChimePlayer.playConnectChime(useCommunicationUsage = useComm)
-        pcmPlayer.start(useCommunicationUsage = useComm)
+        audioRouter.acquire(useCommunicationMode = false)
+        ChimePlayer.playConnectChime(useCommunicationUsage = false)
+        pcmPlayer.start(useCommunicationUsage = false)
         updateState(OrbState.CONNECTING)
         markActivity()
 
         val micStarted = micRecorder.start(
-            preferVoiceRecognition = false,
+            preferVoiceRecognition = true,
             onChunk = { pcm ->
                 if (!active.get() || toolRunning.get()) return@start
                 val sendSilence = micMuted.get() || isEchoBlocked()

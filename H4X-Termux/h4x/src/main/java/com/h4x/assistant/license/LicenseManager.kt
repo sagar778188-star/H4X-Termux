@@ -71,7 +71,7 @@ object LicenseManager {
         started = true
         val ctx = context.applicationContext
         appCtx = ctx
-        if (FirebaseApp.getApps(ctx).isEmpty()) {
+        if (runCatching { FirebaseApp.getApps(ctx).isEmpty() }.getOrDefault(true)) {
             _state.value = LicenseState.Disabled
             return
         }

@@ -400,7 +400,7 @@ class PcmPlayer(
         private const val SOFT_KNEE = 0.75
         private const val SOFT_HEADROOM = 0.23
         private const val LOUDNESS_GAIN_COMM_MB = 1100
-        private const val LOUDNESS_GAIN_MEDIA_MB = 850
+        private const val LOUDNESS_GAIN_MEDIA_MB = 1050
         private const val TARGET_BUFFER_BYTES = SAMPLE_RATE * 2 * 200 / 1000 // 200 ms @ 16 kHz mono
         private const val PREBUFFER_BYTES = SAMPLE_RATE * 2 * 50 / 1000 // 50 ms jitter prebuffer
         private const val PREBUFFER_MAX_WAIT_MS = 50L

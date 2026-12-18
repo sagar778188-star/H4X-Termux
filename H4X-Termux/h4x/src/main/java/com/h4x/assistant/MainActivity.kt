@@ -84,11 +84,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         controller = H4XController.getInstance(applicationContext)
-        LicenseManager.start(applicationContext)
-        requestStartupPermissions()
+        runCatching { LicenseManager.start(applicationContext) }
         handleIncomingShareIntent(intent)
 
         setContent {
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                requestStartupPermissions()
+            }
             val isDark by controller.prefs.isDarkThemeFlow.collectAsState()
             val echoGuardEnabled by controller.prefs.echoGuardFlow.collectAsState()
             val visionEnabled by controller.prefs.visionEnabledFlow.collectAsState()
