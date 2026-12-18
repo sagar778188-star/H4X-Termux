@@ -16,6 +16,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
@@ -309,8 +310,10 @@ class GeminiLiveClient(
     }
 
     companion object {
-        private val ipv4FirstDns = Dns { hostname ->
-            Dns.SYSTEM.lookup(hostname).sortedBy { it !is Inet4Address }
+        private val ipv4FirstDns = object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                return Dns.SYSTEM.lookup(hostname).sortedBy { it !is Inet4Address }
+            }
         }
 
         private val sharedHttpClient: OkHttpClient by lazy {
