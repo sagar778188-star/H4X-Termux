@@ -1,0 +1,318 @@
+package com.h4x.assistant.live
+
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+
+/**
+ * Builds Gemini Live functionDeclarations for all 16 screen and direct phone-control tools.
+ */
+object ToolDeclarations {
+
+    fun buildFunctionDeclarations(): JsonArray {
+        return JsonArray().apply {
+            add(
+                decl(
+                    "inspect_screen",
+                    "See the live screen screenshot AND inspect labeled interactive elements with screen dimensions."
+                )
+            )
+
+            add(
+                decl(
+                    "tap",
+                    "Tap or long-press an element from the latest inspect_screen list.",
+                    props = mapOf(
+                        "number" to prop("integer", "1-based element number from inspect_screen"),
+                        "label" to prop("string", "Exact element label from inspect_screen"),
+                        "mode" to prop("string", "tap or long_press", listOf("tap", "long_press")),
+                        "user_confirmed" to prop("boolean", "True only after user confirms a risky action")
+                    ),
+                    required = listOf("number", "label")
+                )
+            )
+
+            add(
+                decl(
+                    "tap_at",
+                    "Tap or long-press anywhere on screen by percentage coordinates (0..100 left-to-right, top-to-bottom), useful for icons, games, or unlabeled buttons seen in the screenshot.",
+                    props = mapOf(
+                        "x_percent" to prop("integer", "Horizontal screen position from 0 to 100"),
+                        "y_percent" to prop("integer", "Vertical screen position from 0 to 100"),
+                        "mode" to prop("string", "tap or long_press", listOf("tap", "long_press")),
+                        "user_confirmed" to prop("boolean", "True only after user confirms a risky action")
+                    ),
+                    required = listOf("x_percent", "y_percent")
+                )
+            )
+
+            add(
+                decl(
+                    "swipe_screen",
+                    "Swipe or drag between two screen percentage coordinates (0..100).",
+                    props = mapOf(
+                        "start_x_percent" to prop("integer", "Start X 0..100"),
+                        "start_y_percent" to prop("integer", "Start Y 0..100"),
+                        "end_x_percent" to prop("integer", "End X 0..100"),
+                        "end_y_percent" to prop("integer", "End Y 0..100"),
+                        "duration_ms" to prop("integer", "Swipe duration in ms (120..1200)")
+                    ),
+                    required = listOf("start_x_percent", "start_y_percent", "end_x_percent", "end_y_percent")
+                )
+            )
+
+            add(
+                decl(
+                    "chat_send_message",
+                    "Send a reply directly in the open Instagram or messaging chat and wait briefly for an incoming reply.",
+                    props = mapOf(
+                        "text" to prop("string", "Reply text to send in the open chat"),
+                        "wait_for_reply_seconds" to prop("integer", "Seconds to wait for their next reply (0..12, default 8)")
+                    ),
+                    required = listOf("text")
+                )
+            )
+
+            add(
+                decl(
+                    "type_text",
+                    "Type text into an editable field from the latest inspect_screen list.",
+                    props = mapOf(
+                        "number" to prop("integer", "1-based element number"),
+                        "label" to prop("string", "Exact element label"),
+                        "text" to prop("string", "Text to type"),
+                        "submit" to prop("boolean", "Whether to submit/enter after typing"),
+                        "clear_first" to prop("boolean", "Whether to clear existing text first")
+                    ),
+                    required = listOf("number", "label", "text")
+                )
+            )
+
+            add(
+                decl(
+                    "scroll",
+                    "Scroll the current screen.",
+                    props = mapOf(
+                        "direction" to prop("string", "Scroll direction", listOf("down", "up", "left", "right")),
+                        "amount" to prop("string", "step or page", listOf("step", "page"))
+                    ),
+                    required = listOf("direction")
+                )
+            )
+
+            add(
+                decl(
+                    "press_key",
+                    "Press a global navigation or IME key.",
+                    props = mapOf(
+                        "key" to prop("string", "Key name", listOf("back", "home", "recents", "notifications", "enter"))
+                    ),
+                    required = listOf("key")
+                )
+            )
+
+            add(
+                decl(
+                    "wait",
+                    "Wait briefly for a loading screen to settle and inspect it again.",
+                    props = mapOf(
+                        "ms" to prop("integer", "Milliseconds to wait (200..2500)")
+                    ),
+                    required = listOf("ms")
+                )
+            )
+
+            add(
+                decl(
+                    "open_app",
+                    "Launch an installed app by name.",
+                    props = mapOf("app_name" to prop("string", "Display name of the app")),
+                    required = listOf("app_name")
+                )
+            )
+
+            add(
+                decl(
+                    "open_url",
+                    "Open a web URL directly in the browser or target app.",
+                    props = mapOf("url" to prop("string", "HTTP or HTTPS URL")),
+                    required = listOf("url")
+                )
+            )
+
+            add(
+                decl(
+                    "media_control",
+                    "Control active media playback.",
+                    props = mapOf(
+                        "action" to prop(
+                            "string",
+                            "Media action",
+                            listOf("play", "pause", "play_pause", "next", "previous", "stop")
+                        )
+                    ),
+                    required = listOf("action")
+                )
+            )
+
+            add(
+                decl(
+                    "set_volume",
+                    "Set or adjust media volume.",
+                    props = mapOf(
+                        "percent" to prop("integer", "Target volume 0..100"),
+                        "direction" to prop("string", "up, down, mute, or unmute")
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "set_flashlight",
+                    "Turn the device flashlight on or off.",
+                    props = mapOf("on" to prop("boolean", "True for on, false for off")),
+                    required = listOf("on")
+                )
+            )
+
+            add(
+                decl(
+                    "set_alarm",
+                    "Set an alarm using the clock app.",
+                    props = mapOf(
+                        "hour" to prop("integer", "Hour 0..23"),
+                        "minute" to prop("integer", "Minute 0..59"),
+                        "label" to prop("string", "Optional alarm label")
+                    ),
+                    required = listOf("hour", "minute")
+                )
+            )
+
+            add(
+                decl(
+                    "set_timer",
+                    "Start a countdown timer.",
+                    props = mapOf(
+                        "seconds" to prop("integer", "Duration in seconds"),
+                        "label" to prop("string", "Optional timer label")
+                    ),
+                    required = listOf("seconds")
+                )
+            )
+
+            add(
+                decl(
+                    "call_contact",
+                    "Call a contact by name or phone number.",
+                    props = mapOf(
+                        "name" to prop("string", "Contact name or phone number"),
+                        "user_confirmed" to prop("boolean", "True after user confirms an uncalled contact")
+                    ),
+                    required = listOf("name")
+                )
+            )
+
+            add(
+                decl(
+                    "set_voice",
+                    "Switch H4X's voice to one of the 8 built-in voices.",
+                    props = mapOf(
+                        "name" to prop(
+                            "string",
+                            "Voice name",
+                            listOf("Aoede", "Charon", "Kore", "Fenrir", "Puck", "Leda", "Orus", "Zephyr")
+                        )
+                    ),
+                    required = listOf("name")
+                )
+            )
+
+            add(
+                decl(
+                    "termux_run_command",
+                    "Run a shell command directly in Termux and get stdout, stderr, and exit code immediately.",
+                    props = mapOf(
+                        "command" to prop("string", "Bash shell command to execute in Termux"),
+                        "background" to prop("boolean", "True to capture output silently; false to open a visible Termux session")
+                    ),
+                    required = listOf("command")
+                )
+            )
+
+            add(
+                decl(
+                    "termux_type",
+                    "Fast-type and optionally submit a command directly into the foreground Termux window and read terminal output.",
+                    props = mapOf(
+                        "command" to prop("string", "Command text to type into the open Termux terminal"),
+                        "submit" to prop("boolean", "Whether to press Enter after typing (default true)"),
+                        "wait_ms" to prop("integer", "Milliseconds to wait before reading output (150..1500)")
+                    ),
+                    required = listOf("command")
+                )
+            )
+
+            add(
+                decl(
+                    "analyze_youtube_video",
+                    "Analyze a YouTube video link (audio, visuals, or transcript) so you can explain, summarize, and teach its steps.",
+                    props = mapOf(
+                        "url" to prop("string", "YouTube video URL"),
+                        "focus" to prop("string", "Optional specific question or topic focus")
+                    ),
+                    required = listOf("url")
+                )
+            )
+
+            add(
+                decl(
+                    "task_done",
+                    "Mark the multi-step phone task complete and reset the step budget.",
+                    props = mapOf("summary" to prop("string", "Short plain-English summary")),
+                    required = listOf("summary")
+                )
+            )
+        }
+    }
+
+    private fun decl(
+        name: String,
+        description: String,
+        props: Map<String, JsonObject> = emptyMap(),
+        required: List<String> = emptyList()
+    ): JsonObject {
+        return JsonObject().apply {
+            addProperty("name", name)
+            addProperty("description", description)
+            if (props.isNotEmpty()) {
+                val params = JsonObject().apply {
+                    addProperty("type", "object")
+                    val propObj = JsonObject()
+                    for ((k, v) in props) propObj.add(k, v)
+                    add("properties", propObj)
+                    if (required.isNotEmpty()) {
+                        val reqArr = JsonArray()
+                        required.forEach { reqArr.add(it) }
+                        add("required", reqArr)
+                    }
+                }
+                add("parameters", params)
+            }
+        }
+    }
+
+    private fun prop(
+        type: String,
+        description: String,
+        enumValues: List<String>? = null
+    ): JsonObject {
+        return JsonObject().apply {
+            addProperty("type", type)
+            addProperty("description", description)
+            if (!enumValues.isNullOrEmpty()) {
+                val arr = JsonArray()
+                enumValues.forEach { arr.add(it) }
+                add("enum", arr)
+            }
+        }
+    }
+}

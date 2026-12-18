@@ -1,0 +1,167 @@
+package com.h4x.assistant.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Manages user settings and stores the Gemini API key exclusively in EncryptedSharedPreferences.
+ */
+class H4XPreferences(context: Context) {
+
+    private val appContext = context.applicationContext
+
+    private val securePrefs: SharedPreferences by lazy {
+        val masterKey = MasterKey.Builder(appContext)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        EncryptedSharedPreferences.create(
+            appContext,
+            SECURE_PREFS_NAME,
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }
+
+    private val prefs: SharedPreferences =
+        appContext.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _maskedApiKeyFlow = MutableStateFlow(computeMaskedKey())
+    val maskedApiKeyFlow: StateFlow<String> = _maskedApiKeyFlow.asStateFlow()
+
+    private val _hasApiKeyFlow = MutableStateFlow(!getApiKey().isNullOrBlank())
+    val hasApiKeyFlow: StateFlow<Boolean> = _hasApiKeyFlow.asStateFlow()
+
+    private val _voiceFlow = MutableStateFlow(getVoice())
+    val voiceFlow: StateFlow<String> = _voiceFlow.asStateFlow()
+
+    private val _wakeWordEnabledFlow = MutableStateFlow(isWakeWordEnabled())
+    val wakeWordEnabledFlow: StateFlow<Boolean> = _wakeWordEnabledFlow.asStateFlow()
+
+    private val _isDarkThemeFlow = MutableStateFlow(isDarkTheme())
+    val isDarkThemeFlow: StateFlow<Boolean> = _isDarkThemeFlow.asStateFlow()
+
+    private val _echoGuardFlow = MutableStateFlow(isEchoGuardEnabled())
+    val echoGuardFlow: StateFlow<Boolean> = _echoGuardFlow.asStateFlow()
+
+    private val _visionEnabledFlow = MutableStateFlow(isVisionEnabled())
+    val visionEnabledFlow: StateFlow<Boolean> = _visionEnabledFlow.asStateFlow()
+
+    private val _userNameFlow = MutableStateFlow(getUserName())
+    val userNameFlow: StateFlow<String> = _userNameFlow.asStateFlow()
+
+    fun getApiKey(): String? = securePrefs.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
+
+    fun setApiKey(rawKey: String) {
+        val cleaned = rawKey.trim()
+        if (cleaned.isEmpty()) {
+            clearApiKey()
+            return
+        }
+        securePrefs.edit().putString(KEY_API_KEY, cleaned).apply()
+        refreshKeyFlows()
+    }
+
+    fun clearApiKey() {
+        securePrefs.edit().remove(KEY_API_KEY).apply()
+        refreshKeyFlows()
+    }
+
+    fun getVoice(): String {
+        val saved = prefs.getString(KEY_VOICE, H4XConstants.DEFAULT_VOICE)
+        return if (saved != null && saved in H4XConstants.ALL_VOICES) {
+            saved
+        } else {
+            H4XConstants.DEFAULT_VOICE
+        }
+    }
+
+    fun setVoice(voiceName: String) {
+        if (voiceName !in H4XConstants.ALL_VOICES) return
+        prefs.edit().putString(KEY_VOICE, voiceName).apply()
+        _voiceFlow.value = voiceName
+    }
+
+    fun isWakeWordEnabled(): Boolean = prefs.getBoolean(KEY_WAKE_WORD, true)
+
+    fun setWakeWordEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WAKE_WORD, enabled).apply()
+        _wakeWordEnabledFlow.value = enabled
+    }
+
+    fun isDarkTheme(): Boolean = prefs.getBoolean(KEY_DARK_THEME, true)
+
+    fun setDarkTheme(isDark: Boolean) {
+        prefs.edit().putBoolean(KEY_DARK_THEME, isDark).apply()
+        _isDarkThemeFlow.value = isDark
+    }
+
+    fun isEchoGuardEnabled(): Boolean = prefs.getBoolean(KEY_ECHO_GUARD, true)
+
+    fun setEchoGuardEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ECHO_GUARD, enabled).apply()
+        _echoGuardFlow.value = enabled
+    }
+
+    fun isVisionEnabled(): Boolean = prefs.getBoolean(KEY_VISION_ENABLED, false)
+
+    fun setVisionEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_VISION_ENABLED, enabled).apply()
+        _visionEnabledFlow.value = enabled
+    }
+
+    fun getUserName(): String {
+        return prefs.getString(KEY_USER_NAME, DEFAULT_OWNER_NAME)
+            ?.trim()
+            .orEmpty()
+            .ifBlank { DEFAULT_OWNER_NAME }
+    }
+
+    fun setUserName(name: String) {
+        val cleaned = name.trim().ifBlank { DEFAULT_OWNER_NAME }
+        prefs.edit().putString(KEY_USER_NAME, cleaned).apply()
+        _userNameFlow.value = cleaned
+    }
+
+    fun getLanguage(): String = prefs.getString(KEY_LANGUAGE, "auto")?.trim().orEmpty().ifBlank { "auto" }
+
+    fun hasShownBatteryPrompt(): Boolean = prefs.getBoolean(KEY_BATTERY_PROMPT_SHOWN, false)
+
+    fun markBatteryPromptShown() {
+        prefs.edit().putBoolean(KEY_BATTERY_PROMPT_SHOWN, true).apply()
+    }
+
+    private fun refreshKeyFlows() {
+        _maskedApiKeyFlow.value = computeMaskedKey()
+        _hasApiKeyFlow.value = !getApiKey().isNullOrBlank()
+    }
+
+    private fun computeMaskedKey(): String {
+        val key = getApiKey() ?: return "not set"
+        return if (key.length <= 4) {
+            "........"
+        } else {
+            "........" + key.takeLast(4)
+        }
+    }
+
+    companion object {
+        private const val SECURE_PREFS_NAME = "h4x_secure_prefs"
+        private const val SETTINGS_PREFS_NAME = "h4x_settings"
+        private const val KEY_API_KEY = "gemini_api_key"
+        private const val KEY_VOICE = "selected_voice"
+        private const val KEY_WAKE_WORD = "wake_word_enabled"
+        private const val KEY_DARK_THEME = "dark_theme"
+        private const val KEY_ECHO_GUARD = "echo_guard_v3"
+        private const val KEY_VISION_ENABLED = "screen_vision_enabled"
+        private const val KEY_USER_NAME = "user_name"
+        const val DEFAULT_OWNER_NAME = "Samuel"
+        private const val KEY_LANGUAGE = "language"
+        private const val KEY_BATTERY_PROMPT_SHOWN = "battery_prompt_shown"
+    }
+}

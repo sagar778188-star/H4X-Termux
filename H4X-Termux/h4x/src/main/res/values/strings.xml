@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="h4x_app_name">H4X</string>
+    <string name="accessibility_service_description">Lets H4X see screen content and perform taps, gestures, text entry, and scrolling when you ask for phone control.</string>
+</resources>

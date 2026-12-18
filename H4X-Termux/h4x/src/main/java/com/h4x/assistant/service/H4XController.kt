@@ -1,0 +1,403 @@
+package com.h4x.assistant.service
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import com.h4x.assistant.data.H4XPreferences
+import com.h4x.assistant.live.LiveVoiceSession
+import com.h4x.assistant.tools.ToolDispatcher
+import com.h4x.assistant.tools.YouTubeAnalyzer
+import com.h4x.assistant.ui.orb.OrbState
+import com.h4x.assistant.wake.WakeWordEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Serializes all microphone transitions, live chat transcripts, and voice/text session control.
+ */
+class H4XController private constructor(context: Context) {
+
+    enum class ChatRole { USER, ASSISTANT, TOOL }
+
+    data class ChatEntry(
+        val id: Long,
+        val role: ChatRole,
+        val text: String
+    )
+
+    private val appContext = context.applicationContext
+    val prefs = H4XPreferences(appContext)
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val micExecutor = Executors.newSingleThreadExecutor()
+    private val nextEntryId = AtomicLong(1L)
+
+    private val wakeWordEngine = WakeWordEngine(appContext)
+    private val toolDispatcher = ToolDispatcher(
+        context = appContext,
+        prefs = prefs,
+        onVoiceSwitched = {
+            activeSession?.requestVoiceReconnect()
+        },
+        onToolSummary = { tool, summary ->
+            appendToolEntry(tool, summary)
+        }
+    )
+
+    private val _orbState = MutableStateFlow(OrbState.STANDBY)
+    val orbState: StateFlow<OrbState> = _orbState.asStateFlow()
+
+    private val _audioLevel = MutableStateFlow(0f)
+    val audioLevel: StateFlow<Float> = _audioLevel.asStateFlow()
+
+    private val _transientError = MutableStateFlow<String?>(null)
+    val transientError: StateFlow<String?> = _transientError.asStateFlow()
+
+    private val _phoneTaskRunning = MutableStateFlow(false)
+    val phoneTaskRunning: StateFlow<Boolean> = _phoneTaskRunning.asStateFlow()
+
+    private val _inLiveSession = MutableStateFlow(false)
+    val inLiveSession: StateFlow<Boolean> = _inLiveSession.asStateFlow()
+
+    private val _micMuted = MutableStateFlow(false)
+    val micMuted: StateFlow<Boolean> = _micMuted.asStateFlow()
+
+    private val _chatEntries = MutableStateFlow<List<ChatEntry>>(emptyList())
+    val chatEntries: StateFlow<List<ChatEntry>> = _chatEntries.asStateFlow()
+
+    @Volatile
+    private var activeSession: LiveVoiceSession? = null
+    private var errorClearJob: Job? = null
+    private var activeUserTranscriptId: Long? = null
+    private var activeAssistantTranscriptId: Long? = null
+
+    fun syncWakeWordServiceState() {
+        val shouldRun = prefs.isWakeWordEnabled() && hasRecordAudioPermission()
+        if (shouldRun) {
+            val intent = Intent(appContext, H4XForegroundService::class.java)
+            ContextCompat.startForegroundService(appContext, intent)
+            ensureWakeListeningIfStandby()
+        } else {
+            stopWakeWordOnly()
+            if (activeSession == null) {
+                appContext.stopService(Intent(appContext, H4XForegroundService::class.java))
+            }
+        }
+    }
+
+    fun ensureWakeListeningIfStandby() {
+        micExecutor.execute {
+            if (activeSession != null) return@execute
+            if (!prefs.isWakeWordEnabled() || !hasRecordAudioPermission()) {
+                wakeWordEngine.stopSync()
+                return@execute
+            }
+            if (!wakeWordEngine.isRunning()) {
+                wakeWordEngine.start(
+                    onWakeDetected = { onWakePhraseDetected() },
+                    onError = { err -> showTransientError(err) }
+                )
+            }
+        }
+    }
+
+    fun stopWakeWordOnly() {
+        micExecutor.execute {
+            wakeWordEngine.stopSync()
+        }
+    }
+
+    fun toggleManualSession() {
+        micExecutor.execute {
+            val running = activeSession
+            if (running != null) {
+                if (_orbState.value == OrbState.SPEAKING) {
+                    running.interruptPlayback()
+                } else {
+                    running.stop()
+                }
+                return@execute
+            }
+            if (!hasRecordAudioPermission()) {
+                showTransientError("mic permission needed")
+                return@execute
+            }
+            if (prefs.getApiKey().isNullOrBlank()) {
+                showTransientError("add your api key in settings")
+                return@execute
+            }
+            wakeWordEngine.stopSync()
+            startLiveSessionInternal()
+        }
+    }
+
+    fun endLiveSession() {
+        micExecutor.execute {
+            activeSession?.stop()
+        }
+    }
+
+    fun toggleMicMute() {
+        val next = !_micMuted.value
+        _micMuted.value = next
+        activeSession?.setMicMuted(next)
+    }
+
+    fun toggleEchoGuard() {
+        val next = !prefs.isEchoGuardEnabled()
+        prefs.setEchoGuardEnabled(next)
+    }
+
+    fun toggleVision() {
+        val next = !prefs.isVisionEnabled()
+        if (next && H4XAccessibilityService.instance == null) {
+            showTransientError("enable phone control for screen vision")
+            return
+        }
+        prefs.setVisionEnabled(next)
+        activeSession?.setVisionEnabled(next)
+    }
+
+    fun clearChatHistory() {
+        scope.launch {
+            activeUserTranscriptId = null
+            activeAssistantTranscriptId = null
+            _chatEntries.value = emptyList()
+        }
+    }
+
+    fun submitUserTextOrLink(rawText: String) {
+        val text = rawText.trim()
+        if (text.isEmpty()) return
+
+        if (prefs.getApiKey().isNullOrBlank()) {
+            showTransientError("add your api key in settings")
+            return
+        }
+
+        appendExactEntry(ChatRole.USER, text)
+
+        val promptToSend = if (
+            Regex("""^https?://\S+$""").matches(text) &&
+            YouTubeAnalyzer.extractVideoId(text) != null
+        ) {
+            "Analyze this YouTube video using analyze_youtube_video, summarize what it teaches concisely, and ask if I want step-by-step guidance or Termux practice: $text"
+        } else {
+            text
+        }
+
+        micExecutor.execute {
+            val running = activeSession
+            if (running != null) {
+                running.sendUserText(promptToSend)
+                return@execute
+            }
+            if (!hasRecordAudioPermission()) {
+                showTransientError("mic permission needed")
+                return@execute
+            }
+            wakeWordEngine.stopSync()
+            startLiveSessionInternal(initialUserText = promptToSend)
+        }
+    }
+
+    fun cancelActiveTask() {
+        toolDispatcher.cancel()
+        _phoneTaskRunning.value = false
+        H4XForegroundService.updateNotificationState(appContext, taskRunning = false)
+    }
+
+    fun stopAll() {
+        micExecutor.execute {
+            activeSession?.stop()
+            activeSession = null
+            wakeWordEngine.stopSync()
+            _inLiveSession.value = false
+            _micMuted.value = false
+            _orbState.value = OrbState.STANDBY
+            _audioLevel.value = 0f
+            _phoneTaskRunning.value = false
+        }
+    }
+
+    private fun onWakePhraseDetected() {
+        micExecutor.execute {
+            wakeWordEngine.stopSync()
+            if (prefs.getApiKey().isNullOrBlank()) {
+                showTransientError("add your api key in settings")
+                if (prefs.isWakeWordEnabled() && hasRecordAudioPermission()) {
+                    wakeWordEngine.start(
+                        onWakeDetected = { onWakePhraseDetected() },
+                        onError = { err -> showTransientError(err) }
+                    )
+                }
+                return@execute
+            }
+            startLiveSessionInternal()
+        }
+    }
+
+    private fun startLiveSessionInternal(initialUserText: String? = null) {
+        if (activeSession != null) return
+        com.h4x.assistant.license.LicenseManager.start(appContext)
+        if (!com.h4x.assistant.license.LicenseManager.isAllowed()) {
+            showTransientError("access is blocked")
+            return
+        }
+        _micMuted.value = false
+        _inLiveSession.value = true
+        val session = LiveVoiceSession(
+            context = appContext,
+            prefs = prefs,
+            toolDispatcher = toolDispatcher,
+            onStateChanged = { state -> _orbState.value = state },
+            onAudioLevel = { level -> _audioLevel.value = level },
+            onPhoneTaskRunning = { running ->
+                _phoneTaskRunning.value = running
+                if (prefs.isWakeWordEnabled()) {
+                    H4XForegroundService.updateNotificationState(appContext, taskRunning = running)
+                }
+            },
+            onUserTranscript = { chunk -> streamTranscript(ChatRole.USER, chunk) },
+            onAssistantTranscript = { chunk -> streamTranscript(ChatRole.ASSISTANT, chunk) },
+            onTurnBoundary = { resetStreamingTurnIds() },
+            onError = { err -> showTransientError(err) },
+            onSessionFinished = { handleSessionFinished() }
+        )
+        activeSession = session
+        session.start()
+        if (!initialUserText.isNullOrBlank()) {
+            session.sendUserText(initialUserText)
+        }
+    }
+
+    private fun handleSessionFinished() {
+        micExecutor.execute {
+            activeSession = null
+            _inLiveSession.value = false
+            _micMuted.value = false
+            _orbState.value = OrbState.STANDBY
+            _audioLevel.value = 0f
+            _phoneTaskRunning.value = false
+            resetStreamingTurnIds()
+            if (prefs.isWakeWordEnabled() && hasRecordAudioPermission()) {
+                H4XForegroundService.updateNotificationState(appContext, taskRunning = false)
+                wakeWordEngine.start(
+                    onWakeDetected = { onWakePhraseDetected() },
+                    onError = { err -> showTransientError(err) }
+                )
+            }
+        }
+    }
+
+    private fun streamTranscript(role: ChatRole, chunk: String) {
+        if (chunk.isBlank()) return
+        scope.launch {
+            val currentList = _chatEntries.value.toMutableList()
+            val targetId = if (role == ChatRole.USER) activeUserTranscriptId else activeAssistantTranscriptId
+            if (role == ChatRole.USER) {
+                activeAssistantTranscriptId = null
+            } else {
+                activeUserTranscriptId = null
+            }
+
+            val existingIdx = targetId?.let { id -> currentList.indexOfLast { it.id == id } } ?: -1
+            if (existingIdx >= 0) {
+                val old = currentList[existingIdx]
+                val joined = mergeTranscriptPieces(old.text, chunk)
+                currentList[existingIdx] = old.copy(text = joined)
+            } else {
+                val newId = nextEntryId.getAndIncrement()
+                if (role == ChatRole.USER) {
+                    activeUserTranscriptId = newId
+                } else {
+                    activeAssistantTranscriptId = newId
+                }
+                currentList.add(ChatEntry(newId, role, chunk.trimStart()))
+            }
+
+            if (currentList.size > MAX_CHAT_ENTRIES) {
+                _chatEntries.value = currentList.takeLast(MAX_CHAT_ENTRIES)
+            } else {
+                _chatEntries.value = currentList
+            }
+        }
+    }
+
+    private fun appendExactEntry(role: ChatRole, text: String) {
+        scope.launch {
+            resetStreamingTurnIds()
+            val currentList = _chatEntries.value.toMutableList()
+            currentList.add(ChatEntry(nextEntryId.getAndIncrement(), role, text.trim()))
+            _chatEntries.value = currentList.takeLast(MAX_CHAT_ENTRIES)
+        }
+    }
+
+    private fun appendToolEntry(tool: String, summary: String) {
+        val prefix = when (tool) {
+            "termux_run_command", "termux_type" -> "[termux] "
+            "analyze_youtube_video" -> "[youtube] "
+            "chat_send_message" -> "[chat] "
+            else -> "[$tool] "
+        }
+        appendExactEntry(ChatRole.TOOL, prefix + summary.trim())
+    }
+
+    private fun resetStreamingTurnIds() {
+        activeUserTranscriptId = null
+        activeAssistantTranscriptId = null
+    }
+
+    private fun mergeTranscriptPieces(existing: String, chunk: String): String {
+        if (existing.isEmpty()) return chunk.trimStart()
+        val needsSpace = !existing.endsWith(" ") &&
+            !chunk.startsWith(" ") &&
+            chunk.firstOrNull()?.let { it.isLetterOrDigit() } == true &&
+            existing.lastOrNull()?.let { it.isLetterOrDigit() || it in ".!?,:;" } == true
+        return if (needsSpace) "$existing $chunk" else "$existing$chunk"
+    }
+
+    private fun showTransientError(message: String) {
+        val cleaned = message.lowercase()
+        appendExactEntry(ChatRole.TOOL, "[error] $cleaned")
+        scope.launch {
+            errorClearJob?.cancel()
+            _transientError.value = cleaned
+            errorClearJob = launch {
+                delay(6_500L)
+                _transientError.value = null
+            }
+        }
+    }
+
+    private fun hasRecordAudioPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    companion object {
+        private const val MAX_CHAT_ENTRIES = 80
+
+        @Volatile
+        private var instance: H4XController? = null
+
+        fun getInstance(context: Context): H4XController {
+            return instance ?: synchronized(this) {
+                instance ?: H4XController(context.applicationContext).also { instance = it }
+            }
+        }
+    }
+}

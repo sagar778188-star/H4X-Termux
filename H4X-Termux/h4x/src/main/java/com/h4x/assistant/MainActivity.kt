@@ -1,0 +1,375 @@
+package com.h4x.assistant
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.h4x.assistant.license.LicenseGate
+import com.h4x.assistant.license.LicenseManager
+import com.h4x.assistant.service.H4XController
+import com.h4x.assistant.ui.home.HomeScreen
+import com.h4x.assistant.ui.settings.AccessibilityExplainerView
+import com.h4x.assistant.ui.settings.ApiKeyEntryView
+import com.h4x.assistant.ui.settings.NameEntryView
+import com.h4x.assistant.ui.settings.SettingsScreen
+import com.h4x.assistant.ui.settings.TermuxSetupView
+import com.h4x.assistant.ui.settings.VoicePickerScreen
+import com.h4x.assistant.ui.theme.H4XTheme
+import com.h4x.assistant.ui.theme.H4XTypography
+import com.h4x.assistant.ui.theme.LocalH4XPalette
+
+class MainActivity : ComponentActivity() {
+
+    private enum class Route {
+        HOME,
+        SETTINGS,
+        API_KEY,
+        NAME_ENTRY,
+        VOICE_PICKER,
+        ACCESSIBILITY_EXPLAINER,
+        TERMUX_SETUP
+    }
+
+    private lateinit var controller: H4XController
+    private var showBatteryPrompt by mutableStateOf(false)
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        controller.syncWakeWordServiceState()
+        maybeShowBatteryPrompt()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        controller = H4XController.getInstance(applicationContext)
+        LicenseManager.start(applicationContext)
+        requestStartupPermissions()
+        handleIncomingShareIntent(intent)
+
+        setContent {
+            val isDark by controller.prefs.isDarkThemeFlow.collectAsState()
+            val echoGuardEnabled by controller.prefs.echoGuardFlow.collectAsState()
+            val visionEnabled by controller.prefs.visionEnabledFlow.collectAsState()
+            val orbState by controller.orbState.collectAsState()
+            val audioLevel by controller.audioLevel.collectAsState()
+            val hasApiKey by controller.prefs.hasApiKeyFlow.collectAsState()
+            val maskedKey by controller.prefs.maskedApiKeyFlow.collectAsState()
+            val userName by controller.prefs.userNameFlow.collectAsState()
+            val selectedVoice by controller.prefs.voiceFlow.collectAsState()
+            val wakeWordEnabled by controller.prefs.wakeWordEnabledFlow.collectAsState()
+            val inSession by controller.inLiveSession.collectAsState()
+            val micMuted by controller.micMuted.collectAsState()
+            val chatEntries by controller.chatEntries.collectAsState()
+            val transientError by controller.transientError.collectAsState()
+
+            var route by remember { mutableStateOf(Route.HOME) }
+
+            BackHandler(enabled = route != Route.HOME) {
+                route = when (route) {
+                    Route.API_KEY, Route.NAME_ENTRY, Route.VOICE_PICKER, Route.ACCESSIBILITY_EXPLAINER, Route.TERMUX_SETUP -> Route.SETTINGS
+                    Route.SETTINGS -> Route.HOME
+                    Route.HOME -> Route.HOME
+                }
+            }
+
+            H4XTheme(isDark = isDark) {
+                LicenseGate {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AnimatedContent(
+                        targetState = route,
+                        transitionSpec = {
+                            fadeIn(animationSpec = tween(220)) togetherWith
+                                fadeOut(animationSpec = tween(180))
+                        },
+                        label = "h4x_nav"
+                    ) { currentRoute ->
+                        when (currentRoute) {
+                            Route.HOME -> HomeScreen(
+                                orbState = orbState,
+                                audioLevel = audioLevel,
+                                hasApiKey = hasApiKey,
+                                inSession = inSession,
+                                micMuted = micMuted,
+                                echoGuardEnabled = echoGuardEnabled,
+                                visionEnabled = visionEnabled,
+                                chatEntries = chatEntries,
+                                transientError = transientError,
+                                onOrbTap = { controller.toggleManualSession() },
+                                onEndSession = { controller.endLiveSession() },
+                                onToggleMute = { controller.toggleMicMute() },
+                                onToggleEchoGuard = { controller.toggleEchoGuard() },
+                                onToggleVision = { controller.toggleVision() },
+                                onSendTextOrLink = { text -> controller.submitUserTextOrLink(text) },
+                                onClearChat = { controller.clearChatHistory() },
+                                onOpenSettings = { route = Route.SETTINGS }
+                            )
+
+                            Route.SETTINGS -> SettingsScreen(
+                                maskedApiKey = maskedKey,
+                                userName = userName,
+                                selectedVoice = selectedVoice,
+                                wakeWordEnabled = wakeWordEnabled,
+                                isDarkTheme = isDark,
+                                onBack = { route = Route.HOME },
+                                onOpenApiKey = { route = Route.API_KEY },
+                                onOpenNameEntry = { route = Route.NAME_ENTRY },
+                                onOpenVoicePicker = { route = Route.VOICE_PICKER },
+                                onToggleWakeWord = { enabled ->
+                                    controller.prefs.setWakeWordEnabled(enabled)
+                                    controller.syncWakeWordServiceState()
+                                },
+                                onToggleTheme = { dark ->
+                                    controller.prefs.setDarkTheme(dark)
+                                },
+                                onOpenPhoneControlExplainer = {
+                                    route = Route.ACCESSIBILITY_EXPLAINER
+                                },
+                                onOpenTermuxSetup = {
+                                    route = Route.TERMUX_SETUP
+                                }
+                            )
+
+                            Route.API_KEY -> ApiKeyEntryView(
+                                initialKey = controller.prefs.getApiKey().orEmpty(),
+                                onSave = { key ->
+                                    controller.prefs.setApiKey(key)
+                                    route = Route.SETTINGS
+                                },
+                                onClear = {
+                                    controller.prefs.clearApiKey()
+                                },
+                                onCancel = { route = Route.SETTINGS }
+                            )
+
+                            Route.NAME_ENTRY -> NameEntryView(
+                                initialName = userName,
+                                onSave = { name ->
+                                    controller.prefs.setUserName(name)
+                                    route = Route.SETTINGS
+                                },
+                                onCancel = { route = Route.SETTINGS }
+                            )
+
+                            Route.VOICE_PICKER -> VoicePickerScreen(
+                                prefs = controller.prefs,
+                                selectedVoice = selectedVoice,
+                                onSelectVoice = { voice -> controller.prefs.setVoice(voice) },
+                                onBack = { route = Route.SETTINGS }
+                            )
+
+                            Route.ACCESSIBILITY_EXPLAINER -> AccessibilityExplainerView(
+                                onBack = { route = Route.SETTINGS }
+                            )
+
+                            Route.TERMUX_SETUP -> TermuxSetupView(
+                                onBack = { route = Route.SETTINGS }
+                            )
+                        }
+                    }
+
+                    if (showBatteryPrompt) {
+                        BatteryExemptionOverlay(
+                            onAllow = {
+                                controller.prefs.markBatteryPromptShown()
+                                showBatteryPrompt = false
+                                openBatteryExemptionSettings()
+                            },
+                            onDismiss = {
+                                controller.prefs.markBatteryPromptShown()
+                                showBatteryPrompt = false
+                            }
+                        )
+                    }
+                }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingShareIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        LicenseManager.touch()
+        controller.syncWakeWordServiceState()
+    }
+
+    private fun handleIncomingShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        if (shared.isNotEmpty()) {
+            controller.submitUserTextOrLink(shared)
+            intent.removeExtra(Intent.EXTRA_TEXT)
+        }
+    }
+
+    private fun requestStartupPermissions() {
+        val needed = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (isTermuxInstalled() && packageName != "com.termux") {
+            needed.add("com.termux.permission.RUN_COMMAND")
+        }
+        val missing = needed.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            controller.syncWakeWordServiceState()
+            maybeShowBatteryPrompt()
+        } else {
+            permissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    private fun isTermuxInstalled(): Boolean {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getPackageInfo("com.termux", PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getPackageInfo("com.termux", 0)
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun maybeShowBatteryPrompt() {
+        if (!controller.prefs.isWakeWordEnabled() || controller.prefs.hasShownBatteryPrompt()) {
+            return
+        }
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+            showBatteryPrompt = true
+        } else {
+            controller.prefs.markBatteryPromptShown()
+        }
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun openBatteryExemptionSettings() {
+        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:$packageName")
+        }
+        runCatching { startActivity(intent) }.onFailure {
+            runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+        }
+    }
+}
+
+@Composable
+private fun BatteryExemptionOverlay(
+    onAllow: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalH4XPalette.current
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background.copy(alpha = 0.88f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(if (palette.isDark) Color(0xFF121922) else Color(0xFFF1F4F8))
+                .padding(22.dp)
+        ) {
+            Text(
+                text = "background wake word",
+                style = H4XTypography.statusMono,
+                color = palette.primary
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = "Allow unrestricted battery use so H4X can keep listening for \"hey h4x\" when the screen is off.",
+                style = H4XTypography.bodyLight,
+                color = palette.secondary
+            )
+            Spacer(modifier = Modifier.height(22.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                Text(
+                    text = "later",
+                    style = H4XTypography.statusMono,
+                    color = palette.secondary,
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onDismiss
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+                Text(
+                    text = "allow",
+                    style = H4XTypography.statusMono,
+                    color = palette.primary,
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onAllow
+                        )
+                        .padding(start = 12.dp, top = 6.dp, bottom = 6.dp)
+                )
+            }
+        }
+    }
+}

@@ -1,0 +1,490 @@
+package com.h4x.assistant.live
+
+import android.content.Context
+import android.os.SystemClock
+import com.google.gson.JsonObject
+import com.h4x.assistant.audio.AudioSessionRouter
+import com.h4x.assistant.audio.ChimePlayer
+import com.h4x.assistant.audio.MicRecorder
+import com.h4x.assistant.audio.PcmPlayer
+import com.h4x.assistant.data.H4XPreferences
+import com.h4x.assistant.tools.ToolDispatcher
+import com.h4x.assistant.ui.orb.OrbState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Manages one live Gemini voice/text conversation, echo-safe audio routing, tool loop,
+ * live transcriptions, voice-switch reconnection, and transient reconnect retries.
+ */
+class LiveVoiceSession(
+    private val context: Context,
+    private val prefs: H4XPreferences,
+    private val toolDispatcher: ToolDispatcher,
+    private val onStateChanged: (OrbState) -> Unit,
+    private val onAudioLevel: (Float) -> Unit,
+    private val onPhoneTaskRunning: (Boolean) -> Unit,
+    private val onUserTranscript: (String) -> Unit,
+    private val onAssistantTranscript: (String) -> Unit,
+    private val onTurnBoundary: () -> Unit,
+    private val onError: (String) -> Unit,
+    private val onSessionFinished: () -> Unit
+) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val audioRouter = AudioSessionRouter(context)
+    private val micRecorder = MicRecorder()
+    private val pcmPlayer = PcmPlayer(
+        onLevel = { level ->
+            if (currentState == OrbState.SPEAKING) {
+                onAudioLevel(level)
+            }
+        },
+        onPlaybackStateChanged = { playing ->
+            if (playing) {
+                markActivity()
+                updateState(OrbState.SPEAKING)
+            } else if (currentState == OrbState.SPEAKING && !toolRunning.get()) {
+                markActivity()
+                updateState(OrbState.LISTENING)
+            }
+        }
+    )
+
+    private val active = AtomicBoolean(false)
+    private val toolRunning = AtomicBoolean(false)
+    private val pendingVoiceReconnect = AtomicBoolean(false)
+    private val micMuted = AtomicBoolean(false)
+    private val pendingUserTexts = ConcurrentLinkedQueue<String>()
+    private val pendingAudioLock = Any()
+    private val pendingAudioChunks = ArrayDeque<ByteArray>()
+
+    @Volatile
+    private var currentState: OrbState = OrbState.CONNECTING
+    @Volatile
+    private var lastActivityMs: Long = SystemClock.elapsedRealtime()
+    @Volatile
+    private var reconnectCount = 0
+    @Volatile
+    private var setupCompleted = false
+    @Volatile
+    private var pendingToolScreenshot: ByteArray? = null
+
+    private var client: GeminiLiveClient? = null
+    private var silenceWatchJob: Job? = null
+    private var setupTimeoutJob: Job? = null
+    private var visionLoopJob: Job? = null
+
+    fun start() {
+        if (!active.compareAndSet(false, true)) return
+        val apiKey = prefs.getApiKey()
+        if (apiKey.isNullOrBlank()) {
+            onError("add your api key in settings")
+            stopInternal(notify = true)
+            return
+        }
+
+        toolDispatcher.resetTaskState()
+        pendingToolScreenshot = null
+        toolDispatcher.onScreenImageCaptured = { jpeg ->
+            if (active.get() && setupCompleted) {
+                if (toolRunning.get()) {
+                    pendingToolScreenshot = jpeg
+                } else {
+                    client?.sendImageFrame(jpeg)
+                }
+            }
+        }
+        audioRouter.acquire(useCommunicationMode = true)
+        ChimePlayer.playConnectChime()
+        pcmPlayer.start(useCommunicationUsage = true)
+        updateState(OrbState.CONNECTING)
+        markActivity()
+
+        val micStarted = micRecorder.start(
+            preferVoiceRecognition = false,
+            onChunk = { pcm ->
+                if (!active.get() || toolRunning.get()) return@start
+                val sendSilence = micMuted.get() || isEchoBlocked()
+                if (setupCompleted) {
+                    val payload = if (sendSilence) {
+                        if (pcm.size == MicRecorder.CHUNK_BYTES) SILENCE_CHUNK else ByteArray(pcm.size)
+                    } else {
+                        pcm
+                    }
+                    client?.sendAudioChunk(payload)
+                } else if (!sendSilence) {
+                    synchronized(pendingAudioLock) {
+                        if (pendingAudioChunks.size >= MAX_PENDING_AUDIO_CHUNKS) {
+                            pendingAudioChunks.removeFirst()
+                        }
+                        pendingAudioChunks.addLast(pcm)
+                    }
+                }
+            },
+            onLevel = { level ->
+                if (micMuted.get() || isEchoBlocked()) {
+                    if (currentState == OrbState.LISTENING || currentState == OrbState.CONNECTING) {
+                        onAudioLevel(0f)
+                    }
+                    return@start
+                }
+                if (level > SPEECH_ACTIVITY_THRESHOLD) {
+                    markActivity()
+                }
+                if (currentState == OrbState.LISTENING || currentState == OrbState.CONNECTING) {
+                    onAudioLevel(level)
+                }
+            },
+            onError = { err ->
+                onError(err)
+                stopInternal(notify = true)
+            }
+        )
+
+        if (!micStarted) {
+            stopInternal(notify = true)
+            return
+        }
+
+        connectSocket(apiKey)
+        startSilenceWatchdog()
+        startVisionLoopIfEnabled()
+    }
+
+    fun setVisionEnabled(enabled: Boolean) {
+        if (enabled && active.get()) {
+            startVisionLoopIfEnabled()
+        } else {
+            visionLoopJob?.cancel()
+            visionLoopJob = null
+        }
+    }
+
+    fun stop() {
+        toolDispatcher.cancel()
+        stopInternal(notify = true)
+    }
+
+    fun setMicMuted(muted: Boolean) {
+        micMuted.set(muted)
+        if (muted && currentState == OrbState.LISTENING) {
+            onAudioLevel(0f)
+        }
+        markActivity()
+    }
+
+    fun interruptPlayback() {
+        pcmPlayer.interrupt()
+        markActivity()
+        if (!toolRunning.get()) {
+            updateState(OrbState.LISTENING)
+        }
+    }
+
+    fun sendUserText(text: String) {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty() || !active.get()) return
+        markActivity()
+        if (setupCompleted && !toolRunning.get()) {
+            scope.launch {
+                if (pcmPlayer.isPlaying()) {
+                    pcmPlayer.interrupt()
+                }
+                onTurnBoundary()
+                client?.sendClientUserText(cleaned)
+            }
+        } else {
+            pendingUserTexts.offer(cleaned)
+        }
+    }
+
+    fun requestVoiceReconnect() {
+        pendingVoiceReconnect.set(true)
+    }
+
+    private fun isEchoBlocked(): Boolean {
+        if (!prefs.isEchoGuardEnabled()) return false
+        if (audioRouter.isExternalHeadsetConnected()) return false
+        return pcmPlayer.isWithinEchoGuardWindow(ECHO_TAIL_MS)
+    }
+
+    private fun connectSocket(apiKey: String) {
+        if (!active.get()) return
+        setupCompleted = false
+        setupTimeoutJob?.cancel()
+        val newClient = GeminiLiveClient()
+        client = newClient
+
+        setupTimeoutJob = scope.launch {
+            delay(SETUP_TIMEOUT_MS)
+            if (active.get() && !setupCompleted && client === newClient) {
+                if (reconnectCount < MAX_RECONNECTS) {
+                    reconnectCount++
+                    reconnectQuietly()
+                } else {
+                    onError("connect timeout (check network or api key)")
+                    stopInternal(notify = true)
+                }
+            }
+        }
+
+        val selectedVoice = prefs.getVoice()
+        val prompt = PromptBuilder.build(
+            userName = prefs.getUserName(),
+            language = prefs.getLanguage(),
+            voiceName = selectedVoice
+        )
+
+        newClient.connect(
+            apiKey = apiKey,
+            voiceName = selectedVoice,
+            systemInstruction = prompt,
+            includeTools = true,
+            listener = object : GeminiLiveClient.Listener {
+                override fun onSetupComplete() {
+                    setupCompleted = true
+                    setupTimeoutJob?.cancel()
+                    setupTimeoutJob = null
+                    reconnectCount = 0
+                    markActivity()
+                    val buffered = ArrayList<ByteArray>()
+                    synchronized(pendingAudioLock) {
+                        while (pendingAudioChunks.isNotEmpty()) {
+                            buffered.add(pendingAudioChunks.removeFirst())
+                        }
+                    }
+                    for (pcm in buffered) {
+                        newClient.sendAudioChunk(pcm)
+                    }
+                    while (true) {
+                        val queued = pendingUserTexts.poll() ?: break
+                        onTurnBoundary()
+                        newClient.sendClientUserText(queued)
+                    }
+                    if (!pcmPlayer.isPlaying() && !toolRunning.get()) {
+                        updateState(OrbState.LISTENING)
+                    }
+                }
+
+                override fun onAudioChunk(pcmBytes: ByteArray) {
+                    if (!active.get()) return
+                    markActivity()
+                    pcmPlayer.enqueue(pcmBytes)
+                }
+
+                override fun onInterrupted() {
+                    markActivity()
+                    pcmPlayer.interrupt()
+                    onTurnBoundary()
+                    if (pendingVoiceReconnect.getAndSet(false)) {
+                        reconnectQuietly()
+                        return
+                    }
+                    if (!toolRunning.get()) {
+                        updateState(OrbState.LISTENING)
+                    }
+                }
+
+                override fun onTurnComplete() {
+                    markActivity()
+                    pcmPlayer.markTurnComplete()
+                    onTurnBoundary()
+                    if (pendingVoiceReconnect.getAndSet(false)) {
+                        scope.launch {
+                            pcmPlayer.awaitDrain(6_000L)
+                            if (active.get()) reconnectQuietly()
+                        }
+                    }
+                }
+
+                override fun onInputTranscription(text: String) {
+                    markActivity()
+                    onUserTranscript(text)
+                }
+
+                override fun onOutputTranscription(text: String) {
+                    markActivity()
+                    onAssistantTranscript(text)
+                }
+
+                override fun onToolCalls(calls: List<GeminiLiveClient.FunctionCallItem>) {
+                    toolRunning.set(true)
+                    handleToolCalls(calls)
+                }
+
+                override fun onToolCallCancellation(ids: List<String>) {
+                    markActivity()
+                    toolDispatcher.cancel()
+                }
+
+                override fun onGoAway() {
+                    if (active.get()) reconnectQuietly()
+                }
+
+                override fun onClosed(code: Int, reason: String) {
+                    if (!active.get()) return
+                    if (code != 1000 && code != 1001) {
+                        val note = if (reason.isNotBlank()) "ws $code ${reason.take(20)}" else "ws $code"
+                        onError(note.lowercase())
+                    }
+                    stopInternal(notify = true)
+                }
+
+                override fun onFailure(errorSummary: String, isTransient: Boolean) {
+                    if (!active.get()) return
+                    if (isTransient && reconnectCount < MAX_RECONNECTS) {
+                        reconnectCount++
+                        scope.launch {
+                            delay(350L)
+                            if (active.get()) reconnectQuietly()
+                        }
+                    } else {
+                        onError(errorSummary)
+                        stopInternal(notify = true)
+                    }
+                }
+            }
+        )
+    }
+
+    private fun handleToolCalls(calls: List<GeminiLiveClient.FunctionCallItem>) {
+        scope.launch {
+            toolRunning.set(true)
+            markActivity()
+            updateState(OrbState.THINKING)
+
+            val hasPhoneTask = calls.any { toolDispatcher.isPhoneTaskTool(it.name) }
+            if (hasPhoneTask) {
+                onPhoneTaskRunning(true)
+            }
+
+            val responses = ArrayList<Pair<GeminiLiveClient.FunctionCallItem, JsonObject>>(calls.size)
+            try {
+                for (call in calls) {
+                    if (!active.get()) break
+                    val result = toolDispatcher.dispatch(call.name, call.args)
+                    responses.add(call to result)
+                    markActivity()
+                }
+                if (active.get() && responses.isNotEmpty()) {
+                    client?.sendToolResponses(responses)
+                    val deferredImg = pendingToolScreenshot
+                    pendingToolScreenshot = null
+                    if (deferredImg != null) {
+                        client?.sendImageFrame(deferredImg)
+                    }
+                }
+            } finally {
+                toolRunning.set(false)
+                if (hasPhoneTask) {
+                    onPhoneTaskRunning(false)
+                }
+            }
+
+            if (active.get()) {
+                while (true) {
+                    val queued = pendingUserTexts.poll() ?: break
+                    onTurnBoundary()
+                    client?.sendClientUserText(queued)
+                }
+                if (!pcmPlayer.isPlaying()) {
+                    updateState(OrbState.LISTENING)
+                }
+            }
+        }
+    }
+
+    private fun reconnectQuietly() {
+        val apiKey = prefs.getApiKey() ?: return
+        client?.close(1000, "reconnect")
+        client = null
+        if (active.get()) {
+            connectSocket(apiKey)
+        }
+    }
+
+    private fun startVisionLoopIfEnabled() {
+        visionLoopJob?.cancel()
+        if (!prefs.isVisionEnabled()) return
+        visionLoopJob = scope.launch {
+            while (isActive && active.get() && prefs.isVisionEnabled()) {
+                if (setupCompleted && !toolRunning.get()) {
+                    val frame = toolDispatcher.captureScreenJpegForVision()
+                    if (frame != null && !toolRunning.get()) {
+                        client?.sendImageFrame(frame)
+                    }
+                }
+                delay(VISION_FRAME_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun startSilenceWatchdog() {
+        silenceWatchJob?.cancel()
+        silenceWatchJob = scope.launch {
+            while (isActive && active.get()) {
+                delay(1000L)
+                val idleMs = SystemClock.elapsedRealtime() - lastActivityMs
+                val busy = pcmPlayer.isPlaying() || toolRunning.get()
+                if (!busy && idleMs >= SILENCE_TIMEOUT_MS) {
+                    stopInternal(notify = true)
+                    break
+                }
+            }
+        }
+    }
+
+    private fun stopInternal(notify: Boolean) {
+        if (!active.getAndSet(false)) return
+        silenceWatchJob?.cancel()
+        silenceWatchJob = null
+        setupTimeoutJob?.cancel()
+        setupTimeoutJob = null
+        visionLoopJob?.cancel()
+        visionLoopJob = null
+        toolDispatcher.onScreenImageCaptured = null
+        pendingToolScreenshot = null
+        pendingUserTexts.clear()
+        synchronized(pendingAudioLock) {
+            pendingAudioChunks.clear()
+        }
+        runCatching { client?.close(1000, "session_end") }
+        client = null
+        micRecorder.stop()
+        pcmPlayer.stop()
+        audioRouter.release()
+        onPhoneTaskRunning(false)
+        onAudioLevel(0f)
+        if (notify) {
+            onSessionFinished()
+        }
+    }
+
+    private fun markActivity() {
+        lastActivityMs = SystemClock.elapsedRealtime()
+    }
+
+    private fun updateState(newState: OrbState) {
+        currentState = newState
+        onStateChanged(newState)
+    }
+
+    companion object {
+        private const val SILENCE_TIMEOUT_MS = 300_000L // 5 min live call idle timeout
+        private const val SETUP_TIMEOUT_MS = 8_000L
+        private const val SPEECH_ACTIVITY_THRESHOLD = 0.05f
+        private const val ECHO_TAIL_MS = 320L
+        private const val VISION_FRAME_INTERVAL_MS = 2_500L
+        private const val MAX_PENDING_AUDIO_CHUNKS = 100 // ~2s of 20ms PCM
+        private const val MAX_RECONNECTS = 2
+        private val SILENCE_CHUNK = ByteArray(MicRecorder.CHUNK_BYTES)
+    }
+}

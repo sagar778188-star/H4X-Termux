@@ -1,0 +1,54 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ====== YAHAN APNA ADMIN GMAIL LIKHO (chhote akshar mein) ======
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'YOUR_ADMIN_EMAIL@gmail.com';
+    }
+    function signedIn() { return request.auth != null; }
+
+    // Sab app settings: dam, update, notice. Sirf admin badal sakta hai.
+    match /config/{doc} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // Har device ka record. Doc id = device hash (64 hex).
+    match /users/{deviceId} {
+      allow get: if signedIn();
+      allow list: if isAdmin();
+
+      // User sirf apna NAYA record "free / active" banakar bana sakta hai.
+      allow create: if signedIn()
+        && deviceId.matches('^[0-9a-f]{64}$')
+        && request.resource.data.keys().hasOnly(['plan','status','createdAt','lastSeen','appVersion','deviceName'])
+        && request.resource.data.plan == 'free'
+        && request.resource.data.status == 'active'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.appVersion is string && request.resource.data.appVersion.size() < 41
+        && request.resource.data.deviceName is string && request.resource.data.deviceName.size() < 61;
+
+      // User sirf lastSeen / appVersion / deviceName badal sakta hai.
+      // plan, status, expiresAt sirf admin badal sakta hai.
+      allow update: if isAdmin()
+        || (signedIn()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeen','appVersion','deviceName'])
+            && request.resource.data.appVersion is string && request.resource.data.appVersion.size() < 41
+            && request.resource.data.deviceName is string && request.resource.data.deviceName.size() < 61);
+
+      allow delete: if isAdmin();
+    }
+
+    // Admin ke private notes (user ko kabhi nahi dikhte)
+    match /adminNotes/{deviceId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

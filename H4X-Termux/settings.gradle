@@ -1,0 +1,1 @@
+include ':app', ':h4x', ':termux-shared', ':terminal-emulator', ':terminal-view'

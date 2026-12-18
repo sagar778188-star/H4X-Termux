@@ -1,0 +1,199 @@
+package com.h4x.assistant.ui.settings
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.h4x.assistant.data.H4XConstants
+import com.h4x.assistant.service.H4XAccessibilityService
+import com.h4x.assistant.tools.TermuxBridge
+import com.h4x.assistant.ui.theme.H4XTypography
+import com.h4x.assistant.ui.theme.LocalH4XPalette
+
+/**
+ * Full-screen borderless monochrome settings.
+ */
+@Composable
+fun SettingsScreen(
+    maskedApiKey: String,
+    userName: String,
+    selectedVoice: String,
+    wakeWordEnabled: Boolean,
+    isDarkTheme: Boolean,
+    onBack: () -> Unit,
+    onOpenApiKey: () -> Unit,
+    onOpenNameEntry: () -> Unit,
+    onOpenVoicePicker: () -> Unit,
+    onToggleWakeWord: (Boolean) -> Unit,
+    onToggleTheme: (Boolean) -> Unit,
+    onOpenPhoneControlExplainer: () -> Unit,
+    onOpenTermuxSetup: () -> Unit
+) {
+    val palette = LocalH4XPalette.current
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val termuxBridge = remember { TermuxBridge(context.applicationContext) }
+
+    var accessibilityOn by remember {
+        mutableStateOf(H4XAccessibilityService.isEnabled(context))
+    }
+    var termuxStatus by remember {
+        mutableStateOf(termuxBridge.diagnoseStatus())
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                accessibilityOn = H4XAccessibilityService.isEnabled(context)
+                termuxStatus = termuxBridge.diagnoseStatus()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background)
+            .safeDrawingPadding()
+            .padding(horizontal = 24.dp, vertical = 12.dp)
+    ) {
+        SettingsTopBar(title = "settings", backLabel = "done", onBack = onBack)
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SettingsActionRow(
+                label = "api key",
+                value = maskedApiKey,
+                onClick = onOpenApiKey
+            )
+
+            SettingsActionRow(
+                label = "your name",
+                value = userName.lowercase(),
+                onClick = onOpenNameEntry
+            )
+
+            SettingsActionRow(
+                label = "voice",
+                value = "${selectedVoice.lowercase()} · ${H4XConstants.voiceGenderLabel(selectedVoice)}",
+                onClick = onOpenVoicePicker
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.secondary.copy(alpha = 0.09f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { onToggleWakeWord(!wakeWordEnabled) }
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "wake word",
+                    style = H4XTypography.bodyLight,
+                    color = palette.primary
+                )
+                MonochromeSwitch(
+                    checked = wakeWordEnabled,
+                    onCheckedChange = onToggleWakeWord
+                )
+            }
+
+            SettingsActionRow(
+                label = "theme",
+                value = if (isDarkTheme) "black" else "white",
+                onClick = { onToggleTheme(!isDarkTheme) }
+            )
+
+            SettingsActionRow(
+                label = "phone control",
+                value = if (accessibilityOn) "on" else "off",
+                onClick = onOpenPhoneControlExplainer
+            )
+
+            val termuxSummary = when {
+                !termuxStatus.installed -> "not found"
+                termuxStatus.runCommandPermissionGranted -> "ready"
+                termuxStatus.accessibilityEnabled -> "fallback"
+                else -> "setup"
+            }
+            SettingsActionRow(
+                label = "termux",
+                value = termuxSummary,
+                onClick = onOpenTermuxSetup
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    label: String,
+    value: String,
+    onClick: () -> Unit
+) {
+    val palette = LocalH4XPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(palette.secondary.copy(alpha = 0.09f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 16.dp, vertical = 18.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = H4XTypography.bodyLight,
+            color = palette.primary
+        )
+        Text(
+            text = value,
+            style = H4XTypography.statusMono,
+            color = palette.secondary
+        )
+    }
+}

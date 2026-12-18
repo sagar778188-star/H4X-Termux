@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>H4X Admin</title>
+<style>
+:root{--bg:#0b0f14;--card:#121922;--surface:#161f2a;--tx:#e8eef4;--mu:#8a98a6;--ac:#22c3e6;--ok:#2fbf71;--bad:#e5484d;--warn:#f5a524}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;position:sticky;top:0;background:#0f151d;z-index:5}
+h1{font-size:18px;margin:0;font-weight:600}
+main{max-width:900px;margin:0 auto;padding:14px}
+button,select,input,textarea{font:inherit;color:var(--tx);background:var(--surface);border:0;outline:none;border-radius:9px;padding:8px 11px}
+button{cursor:pointer;background:#1b2735;transition:opacity .14s ease,background .14s ease}
+button:hover{opacity:.9}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.pri{background:var(--ac);color:#04222b;font-weight:600}
+button.bad{background:rgba(229,72,77,.16);color:#ff7c80}
+button.ok{background:rgba(47,191,113,.16);color:#63e6a0}
+button.sm{padding:6px 10px;font-size:13px}
+.tabs{display:flex;gap:8px;margin-bottom:12px}
+.tabs button.on{background:var(--ac);color:#04222b;font-weight:600}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+@media (max-width:520px){.stats{grid-template-columns:repeat(2,1fr)}}
+.stat{background:var(--card);border-radius:12px;padding:10px;text-align:center}
+.stat b{display:block;font-size:20px}.stat span{color:var(--mu);font-size:12px}
+.card{background:var(--card);border-radius:12px;padding:13px;margin-bottom:10px}
+.notify-bar{background:var(--card);border-radius:12px;padding:12px;margin-bottom:12px;display:flex;flex-direction:column;gap:8px}
+.notify-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13.5px}
+.notify-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.mono{font-family:ui-monospace,monospace;color:var(--mu);font-size:12px}
+.badge{padding:3px 9px;border-radius:99px;font-size:12px;background:#1b2531;color:#9fb0c0}
+.b-pro{background:rgba(47,191,113,.16);color:#5ae298}
+.b-free{background:rgba(138,152,166,.14);color:#9fb0c0}
+.b-blocked{background:rgba(229,72,77,.18);color:#ff7c80}
+.b-warn{background:rgba(245,165,36,.18);color:#ffc15a}
+.mu{color:var(--mu);font-size:13px}
+label{display:block;margin:10px 0 4px;color:var(--mu);font-size:13px}
+input[type=text],input[type=number],input[type=url],textarea{width:100%}
+.hide{display:none}
+#login{text-align:center;padding:60px 16px}
+.msg{padding:10px 12px;border-radius:10px;background:rgba(229,72,77,.18);color:#ffb4b6;margin:10px 0}
+</style>
+</head>
+<body>
+<header><h1>H4X Admin</h1><div><span id="who" class="mu"></span> <button id="out" class="hide sm">Logout</button></div></header>
+<main>
+  <div id="login">
+    <p class="mu">Admin access only. Sign in with Google.</p>
+    <button id="in" class="pri">Sign in with Google</button>
+    <div id="err"></div>
+  </div>
+  <div id="app" class="hide">
+    <div class="tabs"><button id="t-users" class="on">Users</button><button id="t-set">Settings</button></div>
+    <section id="users">
+      <div class="stats" id="stats"></div>
+      <div class="notify-bar">
+        <div class="notify-head">
+          <b>Notify All Users</b>
+          <span class="badge b-free" id="bulk-notify-status">0/0 Notified</span>
+        </div>
+        <input id="bulk-notify-msg" type="text" placeholder="Write a notification message for all users..." maxlength="600">
+        <div class="notify-actions">
+          <button id="btn-notify-all" class="pri sm" type="button">Notify All</button>
+          <button id="btn-unnotify-all" class="bad sm" type="button">Un-notify All</button>
+          <span id="bulk-notify-feedback" class="mu"></span>
+        </div>
+      </div>
+      <input id="q" type="text" placeholder="Search by ID, device name, or note" style="width:100%;margin-bottom:10px">
+      <div id="list"></div>
+    </section>
+    <section id="settings" class="hide">
+      <div class="card">
+        <label style="display:flex;align-items:center;gap:8px;color:var(--tx);cursor:pointer"><input type="checkbox" id="requirePro"> Require Pro plan to use app</label>
+        <label>1 Month Price (₹)</label><input type="number" id="priceMonth" min="0">
+        <label>1 Year Price (₹)</label><input type="number" id="priceYear" min="0">
+        <label>Lifetime Price (₹)</label><input type="number" id="priceLifetime" min="0">
+        <label>Minimum version code (older versions blocked; current 119)</label><input type="number" id="minVersionCode" min="0">
+        <label>Latest version name (e.g. 0.119.0)</label><input type="text" id="latestVersionName">
+        <label>APK download link (must start with https://)</label><input type="url" id="apkUrl">
+        <label>Global notice shown to everyone (empty = hidden)</label><textarea id="notice" rows="2"></textarea>
+        <label>Blocked user message</label><textarea id="blockedMessage" rows="2"></textarea>
+        <label>Payment details (UPI ID, instructions)</label><textarea id="payInfo" rows="3"></textarea>
+        <label>Offline grace period (hours)</label><input type="number" id="graceHours" min="1" value="72">
+        <p><button id="save" class="pri">Save Changes</button> <span id="saved" class="mu"></span></p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getFirestore, collection, doc, onSnapshot, query, orderBy, limit, updateDoc, setDoc, writeBatch, Timestamp, deleteField } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+/* ====== PASTE YOUR FIREBASE WEB CONFIG HERE (Project settings > Your apps > Web) ====== */
+const firebaseConfig = {
+  apiKey: "PASTE_API_KEY",
+  authDomain: "PASTE_PROJECT.firebaseapp.com",
+  projectId: "PASTE_PROJECT_ID",
+  appId: "PASTE_APP_ID"
+};
+const ADMIN_EMAIL = "YOUR_ADMIN_EMAIL@gmail.com";   /* Must match firestore.rules */
+/* ====================================================================================== */
+
+const $ = (id) => document.getElementById(id);
+const DAY = 86400000;
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v;
+    else if (k === "onclick") n.onclick = v;
+    else n.setAttribute(k, v);
+  }
+  for (const k of kids) n.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return n;
+}
+function showErr(t) { const e = $("err"); e.replaceChildren(el("div", { class: "msg" }, t)); }
+
+if (firebaseConfig.apiKey.startsWith("PASTE")) {
+  showErr("First fill in firebaseConfig and ADMIN_EMAIL inside index.html.");
+  $("in").disabled = true;
+}
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+let unsub = [];
+let users = new Map(), notes = new Map();
+
+$("in").onclick = async () => {
+  try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+  catch (e) { showErr("Login failed: " + e.code); }
+};
+$("out").onclick = () => signOut(auth);
+
+onAuthStateChanged(auth, (u) => {
+  unsub.forEach((f) => f()); unsub = [];
+  if (!u) { $("login").classList.remove("hide"); $("app").classList.add("hide"); $("out").classList.add("hide"); $("who").textContent = ""; return; }
+  if (u.email !== ADMIN_EMAIL || !u.emailVerified) {
+    showErr("This account is not authorized as admin."); signOut(auth); return;
+  }
+  $("who").textContent = u.email;
+  $("login").classList.add("hide"); $("app").classList.remove("hide"); $("out").classList.remove("hide");
+  start();
+});
+
+$("t-users").onclick = () => tab("users");
+$("t-set").onclick = () => tab("set");
+function tab(w) {
+  $("users").classList.toggle("hide", w !== "users");
+  $("settings").classList.toggle("hide", w !== "set");
+  $("t-users").classList.toggle("on", w === "users");
+  $("t-set").classList.toggle("on", w === "set");
+}
+
+function start() {
+  unsub.push(onSnapshot(query(collection(db, "users"), orderBy("lastSeen", "desc"), limit(300)), (snap) => {
+    users = new Map(snap.docs.map((d) => [d.id, d.data()])); render();
+  }, (e) => showErr("Failed to load users: " + e.code)));
+  unsub.push(onSnapshot(collection(db, "adminNotes"), (snap) => {
+    notes = new Map(snap.docs.map((d) => [d.id, d.data().text || ""])); render();
+  }));
+  unsub.push(onSnapshot(doc(db, "config", "app"), (s) => fillSettings(s.exists() ? s.data() : {})));
+}
+
+const ms = (t) => (t && t.toMillis ? t.toMillis() : null);
+function ago(t) {
+  const m = ms(t); if (!m) return "-";
+  const s = Math.max(0, (Date.now() - m) / 1000);
+  if (s < 90) return "just now"; if (s < 3600) return Math.floor(s / 60) + "m ago";
+  if (s < 86400) return Math.floor(s / 3600) + "h ago"; return Math.floor(s / 86400) + "d ago";
+}
+function isPro(u) {
+  if (u.plan === "lifetime") return true;
+  return (u.plan === "pro_month" || u.plan === "pro_year") && ms(u.expiresAt) > Date.now();
+}
+$("q").oninput = render;
+
+function render() {
+  const total = users.size;
+  let pro = 0, blocked = 0, day = 0, notified = 0;
+  users.forEach((u) => {
+    if (isPro(u)) pro++;
+    if (u.status === "blocked") blocked++;
+    if (u.notified === true) notified++;
+    if (Date.now() - (ms(u.lastSeen) || 0) < DAY) day++;
+  });
+  $("stats").replaceChildren(
+    ...[["Total", total], ["Pro", pro], ["Blocked", blocked], ["Active Today", day]].map(([k, v]) => el("div", { class: "stat" }, el("b", {}, v), el("span", {}, k)))
+  );
+  const bStatus = $("bulk-notify-status");
+  bStatus.textContent = `${notified}/${total} Notified`;
+  bStatus.className = "badge " + (notified > 0 ? "b-warn" : "b-free");
+
+  const q = $("q").value.trim().toLowerCase();
+  const cards = [];
+  users.forEach((u, id) => {
+    const note = notes.get(id) || "";
+    if (q && !(id.includes(q) || (u.deviceName || "").toLowerCase().includes(q) || note.toLowerCase().includes(q))) return;
+    cards.push(card(id, u, note));
+  });
+  $("list").replaceChildren(...(cards.length ? cards : [el("p", { class: "mu" }, "No matching users found.")]));
+}
+
+function card(id, u, note) {
+  const blocked = u.status === "blocked";
+  const planTxt = u.plan === "lifetime" ? "Lifetime" : u.plan === "pro_month" ? "Pro Month" : u.plan === "pro_year" ? "Pro Year" : "Free";
+  const exp = ms(u.expiresAt) ? new Date(ms(u.expiresAt)).toLocaleDateString("en-US") : "";
+  const c = el("div", { class: "card" });
+  c.append(
+    el("div", { class: "row" },
+      el("b", {}, u.deviceName || "(unnamed)"),
+      el("span", { class: "mono" }, id.slice(0, 12)),
+      el("span", { class: "badge " + (isPro(u) ? "b-pro" : "b-free") }, planTxt + (exp ? " · until " + exp : "")),
+      blocked ? el("span", { class: "badge b-blocked" }, "BLOCKED") : "",
+      u.notified === true ? el("span", { class: "badge b-warn" }, "NOTIFIED") : ""
+    ),
+    el("div", { class: "mu" }, "Last seen: " + ago(u.lastSeen) + " · version " + (u.appVersion || "-"))
+  );
+  const act = el("div", { class: "row", style: "margin-top:8px" });
+  const add = (txt, cls, fn) => act.append(el("button", { class: cls ? "sm " + cls : "sm", onclick: fn }, txt));
+  if (blocked) add("Unblock", "ok", () => setStatus(id, "active"));
+  else add("Block", "bad", () => confirm("Block this user?") && setStatus(id, "blocked"));
+  add("+1 Month", "", () => extend(id, u, 30, "pro_month"));
+  add("+1 Year", "", () => extend(id, u, 365, "pro_year"));
+  add("Lifetime", "", () => confirm("Grant Lifetime Pro?") && updateDoc(doc(db, "users", id), { plan: "lifetime", expiresAt: deleteField() }));
+  add("Set Free", "", () => confirm("Reset user plan to Free?") && updateDoc(doc(db, "users", id), { plan: "free", expiresAt: deleteField() }));
+  c.append(act);
+  const inp = el("input", { type: "text", placeholder: "Private admin note (hidden from user)", style: "width:100%;margin-top:8px", maxlength: "200" });
+  inp.value = note;
+  inp.onchange = () => setDoc(doc(db, "adminNotes", id), { text: inp.value.slice(0, 200) });
+  c.append(inp);
+  return c;
+}
+function setStatus(id, status) { return updateDoc(doc(db, "users", id), { status }); }
+function extend(id, u, days, plan) {
+  if (u.plan === "lifetime" && !confirm("This user has Lifetime Pro. Replace it anyway?")) return;
+  const base = Math.max(Date.now(), u.plan === "lifetime" ? 0 : (ms(u.expiresAt) || 0));
+  return updateDoc(doc(db, "users", id), { plan, expiresAt: Timestamp.fromMillis(base + days * DAY) });
+}
+
+async function batchMarkNotified(flag) {
+  const ids = Array.from(users.keys());
+  for (let i = 0; i < ids.length; i += 450) {
+    const batch = writeBatch(db);
+    ids.slice(i, i + 450).forEach((id) => {
+      batch.update(doc(db, "users", id), { notified: flag });
+    });
+    await batch.commit();
+  }
+}
+
+$("btn-notify-all").onclick = async () => {
+  const msg = $("bulk-notify-msg").value.trim().slice(0, 600) || "New update available! Please check the app.";
+  const fb = $("bulk-notify-feedback");
+  $("btn-notify-all").disabled = true;
+  $("btn-unnotify-all").disabled = true;
+  fb.textContent = "Sending...";
+  try {
+    await setDoc(doc(db, "config", "app"), { notice: msg }, { merge: true });
+    await batchMarkNotified(true);
+    fb.textContent = `Notified all ${users.size} users ✓`;
+  } catch (e) {
+    fb.textContent = "Error: " + (e.code || e.message);
+  } finally {
+    $("btn-notify-all").disabled = false;
+    $("btn-unnotify-all").disabled = false;
+  }
+};
+
+$("btn-unnotify-all").onclick = async () => {
+  const fb = $("bulk-notify-feedback");
+  $("btn-notify-all").disabled = true;
+  $("btn-unnotify-all").disabled = true;
+  fb.textContent = "Clearing...";
+  try {
+    await setDoc(doc(db, "config", "app"), { notice: "" }, { merge: true });
+    await batchMarkNotified(false);
+    $("bulk-notify-msg").value = "";
+    fb.textContent = "Cleared notifications for all users ✓";
+  } catch (e) {
+    fb.textContent = "Error: " + (e.code || e.message);
+  } finally {
+    $("btn-notify-all").disabled = false;
+    $("btn-unnotify-all").disabled = false;
+  }
+};
+
+const NUM = ["priceMonth", "priceYear", "priceLifetime", "minVersionCode", "graceHours"];
+const TXT = ["latestVersionName", "apkUrl", "notice", "blockedMessage", "payInfo"];
+function fillSettings(d) {
+  if (document.activeElement && document.activeElement.closest("#settings")) return;
+  $("requirePro").checked = d.requirePro === true;
+  NUM.forEach((k) => { $(k).value = d[k] ?? (k === "graceHours" ? 72 : ""); });
+  TXT.forEach((k) => { $(k).value = d[k] ?? ""; });
+}
+$("save").onclick = async () => {
+  const data = { requirePro: $("requirePro").checked };
+  NUM.forEach((k) => { data[k] = Math.max(0, parseInt($(k).value || "0", 10) || 0); });
+  TXT.forEach((k) => { data[k] = $(k).value.trim().slice(0, 600); });
+  if (data.apkUrl && !data.apkUrl.startsWith("https://")) { $("saved").textContent = "APK link must start with https://"; return; }
+  try { await setDoc(doc(db, "config", "app"), data, { merge: true }); $("saved").textContent = "Saved ✓"; }
+  catch (e) { $("saved").textContent = "Error: " + e.code; }
+};
+</script>
+</body>
+</html>
