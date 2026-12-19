@@ -71,6 +71,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.content.Intent
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import com.h4x.assistant.tools.ImageGenerator
 import com.h4x.assistant.audio.OwnerVoiceGuard
 import com.h4x.assistant.service.H4XController
 import com.h4x.assistant.tools.TermuxBridge
@@ -145,6 +151,7 @@ fun HomeScreen(
     val currentWorkdir by TermuxLiveBridge.currentWorkdir.collectAsState()
     val openSeq by TermuxLiveBridge.openTerminalSeq.collectAsState()
     var seenOpenSeq by remember { mutableIntStateOf(openSeq) }
+    val latestGenImage by ImageGenerator.latestImage.collectAsState()
 
     val cmdHistory = remember { mutableStateListOf<String>() }
     var historyCursor by remember { mutableIntStateOf(-1) }
@@ -913,6 +920,78 @@ fun HomeScreen(
             }
 
             // Bottom AI ask/link bar
+            if (latestGenImage != null && !glassTerminalOpen) {
+                val item = latestGenImage!!
+                val bmp = remember(item.id) {
+                    runCatching { BitmapFactory.decodeByteArray(item.bytes, 0, item.bytes.size)?.asImageBitmap() }.getOrNull()
+                }
+                if (bmp != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(palette.secondary.copy(alpha = 0.12f))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "image · ${item.prompt.take(28)}",
+                                style = H4XTypography.statusMono,
+                                color = palette.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (item.shareUri != null) {
+                                    MonoTapLabel(
+                                        label = "share",
+                                        color = palette.primary,
+                                        onClick = {
+                                            val send = Intent(Intent.ACTION_SEND).apply {
+                                                type = item.mimeType
+                                                putExtra(Intent.EXTRA_STREAM, item.shareUri)
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            runCatching {
+                                                context.startActivity(Intent.createChooser(send, "Share image").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                            }
+                                        }
+                                    )
+                                }
+                                MonoTapLabel(
+                                    label = "close",
+                                    color = palette.secondary,
+                                    onClick = { ImageGenerator.dismissLatest() }
+                                )
+                            }
+                        }
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = item.prompt,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                        )
+                        Text(
+                            text = "saved: ${item.savedLabel}",
+                            style = H4XTypography.statusMono,
+                            color = palette.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -925,7 +1004,7 @@ fun HomeScreen(
                 Box(modifier = Modifier.weight(1f)) {
                     if (inputDraft.isEmpty()) {
                         Text(
-                            text = "ask or paste youtube link...",
+                            text = "ask, /img prompt, or paste link...",
                             style = H4XTypography.bodyLight,
                             color = palette.secondary,
                             maxLines = 1,
@@ -953,6 +1032,11 @@ fun HomeScreen(
                 }
 
                 if (inputDraft.isBlank()) {
+                    MonoTapLabel(
+                        label = "img",
+                        color = palette.secondary,
+                        onClick = { inputDraft = "/img " }
+                    )
                     MonoTapLabel(
                         label = "paste",
                         color = palette.secondary,

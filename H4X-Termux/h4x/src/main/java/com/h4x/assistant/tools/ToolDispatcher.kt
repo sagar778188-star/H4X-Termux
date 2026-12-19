@@ -31,6 +31,7 @@ class ToolDispatcher(
     private val termuxBridge = TermuxBridge(context.applicationContext, screenInspector)
     private val youTubeAnalyzer = YouTubeAnalyzer(prefs)
     private val webResearch = WebResearchTools(prefs)
+    private val imageGenerator = ImageGenerator(context.applicationContext, prefs)
     private val memoryStore = ConversationMemoryStore.get(context.applicationContext)
     private val executor = Executors.newSingleThreadExecutor()
 
@@ -317,6 +318,10 @@ class ToolDispatcher(
             }
             "inspect_github_repo" -> webResearch.inspectGitHubRepo(args.str("url_or_query"))
             "search_web_docs" -> webResearch.searchWebDocs(args.str("query"))
+            "generate_image" -> imageGenerator.generate(
+                rawPrompt = args.str("prompt"),
+                aspectRatio = args.str("aspect_ratio", "1:1")
+            )
             "open_agent" -> {
                 val err = AgentOverlay.open(
                     context = context,
@@ -514,6 +519,13 @@ class ToolDispatcher(
                     result.get("hint")?.asString.orEmpty()
                 }
             }
+            "generate_image" -> {
+                if (ok) {
+                    "created: ${result.get("saved_to")?.asString.orEmpty()}"
+                } else {
+                    result.get("hint")?.asString.orEmpty()
+                }
+            }
             else -> ""
         }
         if (summary.isNotBlank()) {
@@ -523,7 +535,7 @@ class ToolDispatcher(
 
     companion object {
         private const val MAX_STEPS = 40
-        private const val TOOL_TIMEOUT_SECONDS = 25L
+        private const val TOOL_TIMEOUT_SECONDS = 48L
         private const val MAX_AUDIT_ENTRIES = 50
         private val SINGLE_SHOT_TOOLS = setOf(
             "remember_fact", "recall_memory", "forget_fact",
@@ -531,7 +543,7 @@ class ToolDispatcher(
             "set_voice", "set_talk_mode",
             "open_camera", "switch_camera", "record_camera_video", "close_camera",
             "open_agent", "open_note_copy", "write_to_note", "save_note", "copy_agent_code", "close_agent",
-            "inspect_github_repo", "search_web_docs", "analyze_youtube_video",
+            "inspect_github_repo", "search_web_docs", "analyze_youtube_video", "generate_image",
             "set_alarm", "set_timer", "set_flashlight", "set_volume", "media_control",
             "answer_call", "end_call", "call_contact", "task_done"
         )

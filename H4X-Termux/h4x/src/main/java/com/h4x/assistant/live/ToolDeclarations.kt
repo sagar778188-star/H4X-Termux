@@ -448,6 +448,18 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "generate_image",
+                    "Create a new AI image/photo using the user's Gemini API key, save it to Phone Gallery (Pictures/H4X), and show it on screen.",
+                    props = mapOf(
+                        "prompt" to prop("string", "Detailed description of the image to generate"),
+                        "aspect_ratio" to prop("string", "Aspect ratio", listOf("1:1", "3:4", "4:3", "9:16", "16:9"))
+                    ),
+                    required = listOf("prompt")
+                )
+            )
+
+            add(
+                decl(
                     "task_done",
                     "Mark the multi-step phone task complete and reset the step budget.",
                     props = mapOf("summary" to prop("string", "Short plain-English summary")),

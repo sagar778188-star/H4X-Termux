@@ -27,9 +27,9 @@ class DirectTools(private val context: Context) {
     private val calledContacts = HashSet<String>()
 
     fun openApp(appName: String): JsonObject {
-        val query = appName.trim()
-        if (query.isEmpty()) return fail("invalid_arg", "app_name is required.")
-        if (BlockedApps.isBlockedAppOrPackage(null, query)) {
+        val rawQuery = appName.trim()
+        if (rawQuery.isEmpty()) return fail("invalid_arg", "app_name is required.")
+        if (BlockedApps.isBlockedAppOrPackage(null, rawQuery)) {
             return fail("blocked_app", "Opening banking, payment, wallet, or password apps is blocked.")
         }
 
@@ -37,26 +37,96 @@ class DirectTools(private val context: Context) {
         val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val candidates = pm.queryIntentActivities(mainIntent, PackageManager.MATCH_ALL)
 
-        val matched = candidates.firstOrNull { ri ->
-            val label = ri.loadLabel(pm)?.toString().orEmpty()
-            label.equals(query, ignoreCase = true)
-        } ?: candidates.firstOrNull { ri ->
-            val label = ri.loadLabel(pm)?.toString().orEmpty()
-            label.contains(query, ignoreCase = true)
-        } ?: return fail("app_not_found", "No launcher app matching '$query'.")
+        fun norm(s: String): String = s.lowercase().replace(Regex("""[^a-z0-9]"""), "")
+        val queryNorm = norm(rawQuery)
 
-        val pkg = matched.activityInfo.packageName
-        if (BlockedApps.isBlockedAppOrPackage(pkg, matched.loadLabel(pm)?.toString())) {
+        // Common spoken aliases & Realme/Android stock app names
+        val aliasCandidates = LinkedHashSet<String>().apply {
+            add(rawQuery.lowercase())
+            add(queryNorm)
+            when (queryNorm) {
+                "insta", "ig" -> add("instagram")
+                "wa", "watsapp", "whatapp", "whatsup" -> add("whatsapp")
+                "yt", "utube" -> add("youtube")
+                "fb" -> add("facebook")
+                "tg" -> add("telegram")
+                "gallery", "photos", "album" -> { add("photos"); add("gallery"); add("google photos") }
+                "files", "filemanager", "myfiles" -> { add("files"); add("file manager"); add("my files") }
+                "dialer", "phone", "call" -> { add("phone"); add("contacts") }
+                "msg", "messages", "sms" -> { add("messages") }
+                "browser", "net" -> { add("chrome"); add("browser") }
+                "playstore", "store" -> { add("google play store"); add("play store") }
+                "setting", "settings" -> { add("settings") }
+                "calc", "calculator" -> { add("calculator") }
+                "cam", "camera" -> { add("camera") }
+                "clock", "alarm" -> { add("clock") }
+                "terminal", "termux" -> { add("termux") }
+            }
+        }
+
+        data class AppTarget(val pkg: String, val label: String)
+        val launcherTargets = candidates.map { ri ->
+            AppTarget(
+                pkg = ri.activityInfo.packageName,
+                label = ri.loadLabel(pm)?.toString().orEmpty()
+            )
+        }
+
+        fun matchInList(list: List<AppTarget>): AppTarget? {
+            return list.firstOrNull { a ->
+                val lNorm = norm(a.label)
+                aliasCandidates.any { it.equals(a.label, ignoreCase = true) || norm(it) == lNorm }
+            } ?: list.firstOrNull { a ->
+                val lNorm = norm(a.label)
+                aliasCandidates.any {
+                    val an = norm(it)
+                    an.length >= 2 && (lNorm.startsWith(an) || a.label.contains(it, ignoreCase = true))
+                }
+            } ?: list.firstOrNull { a ->
+                val pLower = a.pkg.lowercase()
+                aliasCandidates.any {
+                    val an = norm(it)
+                    an.length >= 3 && pLower.contains(an)
+                }
+            }
+        }
+
+        var matched = matchInList(launcherTargets)
+
+        // Fallback: query installed applications if OEM launcher query hid any app
+        if (matched == null) {
+            val allApps = runCatching {
+                pm.getInstalledApplications(PackageManager.MATCH_META_DATA)
+            }.getOrDefault(emptyList()).mapNotNull { info ->
+                if (pm.getLaunchIntentForPackage(info.packageName) == null) return@mapNotNull null
+                AppTarget(info.packageName, pm.getApplicationLabel(info)?.toString().orEmpty())
+            }
+            matched = matchInList(allApps)
+        }
+
+        if (matched == null) {
+            if (queryNorm == "setting" || queryNorm == "settings") {
+                return runCatching {
+                    context.startActivity(
+                        Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    ok("Opened Settings")
+                }.getOrElse { fail("launch_failed", it.message ?: "Failed to open Settings.") }
+            }
+            return fail("app_not_found", "No installed app matching '$rawQuery'.")
+        }
+
+        if (BlockedApps.isBlockedAppOrPackage(matched.pkg, matched.label)) {
             return fail("blocked_app", "Sensitive financial or credential app is blocked.")
         }
 
-        val launch = pm.getLaunchIntentForPackage(pkg)?.apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        } ?: return fail("launch_failed", "App '$query' has no launch intent.")
+        val launch = pm.getLaunchIntentForPackage(matched.pkg)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        } ?: return fail("launch_failed", "App '${matched.label}' cannot be launched directly.")
 
         return runCatching {
             context.startActivity(launch)
-            ok("Opened ${matched.loadLabel(pm)}", mapOf("package" to pkg))
+            ok("Opened ${matched.label.ifBlank { rawQuery }}", mapOf("package" to matched.pkg))
         }.getOrElse {
             fail("launch_failed", it.message ?: "Failed to launch app.")
         }

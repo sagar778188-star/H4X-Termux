@@ -9,6 +9,7 @@ import com.h4x.assistant.audio.OwnerVoiceGuard
 import com.h4x.assistant.data.ConversationMemoryStore
 import com.h4x.assistant.data.H4XPreferences
 import com.h4x.assistant.live.LiveVoiceSession
+import com.h4x.assistant.tools.ImageGenerator
 import com.h4x.assistant.tools.ToolDispatcher
 import com.h4x.assistant.tools.YouTubeAnalyzer
 import com.h4x.assistant.ui.orb.OrbState
@@ -240,6 +241,25 @@ class H4XController private constructor(context: Context) {
         }
 
         appendExactEntry(ChatRole.USER, text)
+
+        if (text.startsWith("/img ", ignoreCase = true) || text.equals("/img", ignoreCase = true)) {
+            val imgPrompt = text.drop(4).trim()
+            if (imgPrompt.isEmpty()) {
+                showTransientError("write an image description after /img")
+                return
+            }
+            appendToolEntry("generate_image", "generating image: ${imgPrompt.take(40)}...")
+            micExecutor.execute {
+                val res = ImageGenerator(appContext, prefs).generate(imgPrompt)
+                if (res.get("ok")?.asBoolean == true) {
+                    appendToolEntry("generate_image", "saved: ${res.get("saved_to")?.asString.orEmpty()}")
+                } else {
+                    val hint = res.get("hint")?.asString ?: "image generation failed"
+                    showTransientError(hint)
+                }
+            }
+            return
+        }
 
         val promptToSend = if (
             Regex("""^https?://\S+$""").matches(text) &&
