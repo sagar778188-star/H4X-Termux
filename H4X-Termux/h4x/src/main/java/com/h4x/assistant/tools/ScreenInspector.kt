@@ -168,7 +168,7 @@ class ScreenInspector(private val context: Context) {
         return res
     }
 
-    fun captureScreenJpeg(maxDim: Int = 768, quality: Int = 72): ByteArray? {
+    fun captureScreenJpeg(maxDim: Int = 540, quality: Int = 58): ByteArray? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val service = H4XAccessibilityService.instance ?: return null
 
@@ -215,7 +215,7 @@ class ScreenInspector(private val context: Context) {
             latch.countDown()
         }
 
-        latch.await(2, TimeUnit.SECONDS)
+        latch.await(1200, TimeUnit.MILLISECONDS)
         return jpegBytes
     }
 
@@ -299,26 +299,22 @@ class ScreenInspector(private val context: Context) {
         val service = H4XAccessibilityService.instance
             ?: return accessibilityDisabledJson()
 
-        val prev = lastSnapshot
-            ?: return errorJson("stale_screen", "Call inspect_screen before tapping.")
-
         val current = runOnServiceThread(service) { captureSnapshot(service) }
             ?: return errorJson("no_screen", "Active window unavailable.")
 
         if (BlockedApps.isBlockedAppOrPackage(current.packageName, current.appName)) {
             return errorJson("blocked_app", "Sensitive app is blocked.")
         }
-        if (current.signature != prev.signature) {
-            lastSnapshot = current
-            return errorJson("stale_screen", "Screen changed since last inspect; read the new list.")
-        }
 
-        val target = prev.elements.getOrNull(number - 1)
-            ?: return errorJson("stale_screen", "Element [$number] does not exist.")
-
-        if (!labelsMatch(target.label, label)) {
-            return errorJson("label_mismatch", "Element [$number] is '${target.label}', not '$label'.")
-        }
+        val prev = lastSnapshot
+        val prevEl = prev?.elements?.getOrNull(number - 1)?.takeIf { labelsMatch(it.label, label) }
+        val target = current.elements.getOrNull(number - 1)?.takeIf { labelsMatch(it.label, label) }
+            ?: current.elements.firstOrNull { labelsMatch(it.label, label) }
+            ?: prevEl?.takeIf { prev.packageName == current.packageName }
+            ?: run {
+                lastSnapshot = current
+                return errorJson("stale_screen", "Element '$label' is no longer on screen; read the updated list.")
+            }
 
         if (BlockedApps.isRiskyTapLabel(target.label) && !userConfirmed) {
             return errorJson(
@@ -336,7 +332,7 @@ class ScreenInspector(private val context: Context) {
             return errorJson("tap_failed", "Could not tap '${target.label}'.")
         }
 
-        return settleAndRespond(service, prev.signature)
+        return settleAndRespond(service, current.signature)
     }
 
     fun typeText(
@@ -344,7 +340,8 @@ class ScreenInspector(private val context: Context) {
         label: String,
         text: String,
         submit: Boolean,
-        clearFirst: Boolean
+        clearFirst: Boolean,
+        onScreenshot: ((ByteArray) -> Unit)? = null
     ): JsonObject {
         val service = H4XAccessibilityService.instance
             ?: return accessibilityDisabledJson()
@@ -358,13 +355,17 @@ class ScreenInspector(private val context: Context) {
 
         val prev = lastSnapshot
         val target = when {
-            prev != null && prev.signature == current.signature -> {
+            prev != null && prev.packageName == current.packageName -> {
                 prev.elements.getOrNull(number - 1)?.takeIf { labelsMatch(it.label, label) }
             }
             else -> null
         }
             ?: current.elements.getOrNull(number - 1)?.takeIf { labelsMatch(it.label, label) }
             ?: current.elements.firstOrNull { it.isEditable && labelsMatch(it.label, label) }
+            ?: current.elements.firstOrNull { labelsMatch(it.label, label) }
+            ?: current.elements.firstOrNull {
+                label.isNotBlank() && it.label.contains(label.trim(), ignoreCase = true) && (it.isEditable || it.isClickable)
+            }
             ?: current.elements.lastOrNull { it.isEditable }
             ?: return errorJson("type_target_not_found", "No input field found on screen.")
 
@@ -375,10 +376,12 @@ class ScreenInspector(private val context: Context) {
         val acted = performTypeWithSettle(service, target, text, submit, clearFirst)
 
         if (!acted) {
-            return errorJson("type_failed", "Could not type into '${target.label}'.")
+            return errorJson("type_failed", "Could not type into '${target.label}'. Try tapping the text field first.")
         }
 
-        return settleAndRespond(service, current.signature)
+        val res = settleAndRespond(service, current.signature)
+        attachScreenshotIfAllowed(onScreenshot)
+        return res
     }
 
     fun scroll(direction: String, amount: String): JsonObject {
@@ -601,7 +604,12 @@ class ScreenInspector(private val context: Context) {
             )
         }
 
-        Thread.sleep(140L)
+        inputBounds?.let { b ->
+            if (b.centerX() > 0 && b.centerY() > 0) {
+                dispatchTapCoordinate(service, b.centerX().toFloat(), b.centerY().toFloat(), false)
+            }
+        }
+        Thread.sleep(190L)
 
         val typed = runOnServiceThread(service) {
             val liveRoot = findBestAppRoot(service) ?: return@runOnServiceThread false
@@ -705,8 +713,8 @@ class ScreenInspector(private val context: Context) {
     }
 
     private fun settleAndRespond(service: H4XAccessibilityService, prevSig: String): JsonObject {
-        Thread.sleep(300L)
-        val deadline = System.currentTimeMillis() + 1500L
+        Thread.sleep(150L)
+        val deadline = System.currentTimeMillis() + 950L
         var stableSince = System.currentTimeMillis()
         var lastSeenSig = ""
         var latestSnap: ScreenSnapshot? = null
@@ -720,12 +728,12 @@ class ScreenInspector(private val context: Context) {
                     lastSeenSig = snap.signature
                     stableSince = System.currentTimeMillis()
                     stillChanging = true
-                } else if (System.currentTimeMillis() - stableSince >= 250L) {
+                } else if (System.currentTimeMillis() - stableSince >= 180L) {
                     stillChanging = false
                     break
                 }
             }
-            Thread.sleep(100L)
+            Thread.sleep(80L)
         }
 
         val finalSnap = latestSnap ?: return errorJson("no_screen", "Active window lost.")
@@ -909,8 +917,7 @@ class ScreenInspector(private val context: Context) {
     ): Boolean {
         val focusedInitial = runOnServiceThread(service) {
             val root = findBestAppRoot(service) ?: return@runOnServiceThread false
-            val node = findMatchingNode(root, target)
-                ?: root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isVisibleToUser && !it.isPassword }
+            val node = resolveEditableNode(root, target) ?: findMatchingNode(root, target)
                 ?: return@runOnServiceThread false
             node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
             node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
@@ -918,13 +925,21 @@ class ScreenInspector(private val context: Context) {
         } ?: false
         if (!focusedInitial) return false
 
-        Thread.sleep(130L)
+        // Also dispatch real tap gesture so wrapper search bars / Compose inputs reliably summon focus.
+        val cx = target.bounds.centerX().toFloat()
+        val cy = target.bounds.centerY().toFloat()
+        if (cx > 0f && cy > 0f) {
+            dispatchTapCoordinate(service, cx, cy, false)
+        }
+        Thread.sleep(210L)
 
         return runOnServiceThread(service) {
             val root = findBestAppRoot(service) ?: return@runOnServiceThread false
-            val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isVisibleToUser && !it.isPassword }
+            val node = resolveEditableNode(root, target)
                 ?: findMatchingNode(root, target)
                 ?: return@runOnServiceThread false
+
+            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
 
             if (clearFirst) {
                 val clearArgs = Bundle().apply {
@@ -953,6 +968,50 @@ class ScreenInspector(private val context: Context) {
             }
             typed
         } ?: false
+    }
+
+    /** Finds a real editable descendant/focused node even when [target] is a clickable wrapper. */
+    private fun resolveEditableNode(
+        root: AccessibilityNodeInfo,
+        target: InspectedElement
+    ): AccessibilityNodeInfo? {
+        val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused != null && focused.isVisibleToUser && focused.isEditable && !focused.isPassword) {
+            return focused
+        }
+
+        val matching = findMatchingNode(root, target)
+        if (matching != null) {
+            if (matching.isEditable && !matching.isPassword) return matching
+            findFirstEditableDescendant(matching)?.let { return it }
+        }
+
+        if (focused != null && focused.isVisibleToUser && !focused.isPassword) {
+            return focused
+        }
+
+        // Closest visible editable field on screen
+        val allEditables = ArrayList<AccessibilityNodeInfo>()
+        fun collect(node: AccessibilityNodeInfo?) {
+            if (node == null || !node.isVisibleToUser) return
+            if (node.isEditable && !node.isPassword) allEditables.add(node)
+            for (i in 0 until node.childCount) collect(node.getChild(i))
+        }
+        collect(root)
+        return allEditables.minByOrNull { n ->
+            val r = Rect()
+            n.getBoundsInScreen(r)
+            kotlin.math.abs(r.centerY() - target.bounds.centerY()) + kotlin.math.abs(r.centerX() - target.bounds.centerX())
+        }
+    }
+
+    private fun findFirstEditableDescendant(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (node == null || !node.isVisibleToUser) return null
+        if (node.isEditable && !node.isPassword) return node
+        for (i in 0 until node.childCount) {
+            findFirstEditableDescendant(node.getChild(i))?.let { return it }
+        }
+        return null
     }
 
     private fun pasteViaClipboard(node: AccessibilityNodeInfo, text: String): Boolean {
@@ -993,9 +1052,10 @@ class ScreenInspector(private val context: Context) {
 
     private fun findEnterButton(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
         if (node == null || !node.isVisibleToUser) return null
-        val txt = node.text?.toString().orEmpty().trim()
-        val desc = node.contentDescription?.toString().orEmpty().trim()
-        if (node.isClickable && (txt.equals("ENTER", ignoreCase = true) || desc.equals("ENTER", ignoreCase = true))) {
+        val txt = node.text?.toString().orEmpty().trim().lowercase()
+        val desc = node.contentDescription?.toString().orEmpty().trim().lowercase()
+        val submitWords = setOf("enter", "search", "go", "send", "done", "submit")
+        if (node.isClickable && (txt in submitWords || desc in submitWords)) {
             return node
         }
         for (i in 0 until node.childCount) {

@@ -31,7 +31,11 @@ class H4XAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Screen state is inspected on demand via rootInActiveWindow.
+        // Ultra-light signal only (no binder calls): lets LiveVoiceSession capture a fresh frame immediately.
+        val pkg = event?.packageName?.toString()
+        if (!pkg.isNullOrEmpty() && pkg != packageName) {
+            screenChangeSeq++
+        }
     }
 
     override fun onInterrupt() {
@@ -61,6 +65,10 @@ class H4XAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile
         var instance: H4XAccessibilityService? = null
+            private set
+
+        @Volatile
+        var screenChangeSeq: Long = 0L
             private set
 
         fun isEnabled(context: Context): Boolean {

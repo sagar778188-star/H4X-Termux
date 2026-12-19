@@ -319,8 +319,8 @@ class GeminiLiveClient(
                 addProperty("disabled", false)
                 addProperty("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                 addProperty("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                addProperty("prefixPaddingMs", 40)
-                addProperty("silenceDurationMs", 550)
+                addProperty("prefixPaddingMs", 20)
+                addProperty("silenceDurationMs", 280)
             }
             add("realtimeInputConfig", JsonObject().apply {
                 add("automaticActivityDetection", vad)
@@ -331,9 +331,9 @@ class GeminiLiveClient(
             add("inputAudioTranscription", JsonObject())
             add("outputAudioTranscription", JsonObject())
             add("contextWindowCompression", JsonObject().apply {
-                addProperty("triggerTokens", 64000)
+                addProperty("triggerTokens", 18000)
                 add("slidingWindow", JsonObject().apply {
-                    addProperty("targetTokens", 32000)
+                    addProperty("targetTokens", 10000)
                 })
             })
             if (includeTools) {

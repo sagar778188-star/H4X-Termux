@@ -60,7 +60,7 @@ class ToolDispatcher(
     }
 
     fun captureScreenJpegForVision(): ByteArray? {
-        return screenInspector.captureScreenJpeg(maxDim = 640, quality = 65)
+        return screenInspector.captureScreenJpeg(maxDim = 540, quality = 55)
     }
 
     fun isPhoneTaskTool(name: String): Boolean {
@@ -163,7 +163,8 @@ class ToolDispatcher(
                 label = args.str("label"),
                 text = args.str("text"),
                 submit = args.bool("submit", false),
-                clearFirst = args.bool("clear_first", false)
+                clearFirst = args.bool("clear_first", false),
+                onScreenshot = imageCb
             )
             "scroll" -> screenInspector.scroll(
                 direction = args.str("direction", "down"),

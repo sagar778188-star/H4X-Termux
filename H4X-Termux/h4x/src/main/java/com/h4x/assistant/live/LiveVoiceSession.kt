@@ -80,6 +80,10 @@ class LiveVoiceSession(
     @Volatile
     private var lastVisionFrameHash: Int = 0
     @Volatile
+    private var lastSpeechVisionBurstMs: Long = 0L
+    @Volatile
+    private var userSpeakingNow: Boolean = false
+    @Volatile
     private var reconnectCount = 0
     @Volatile
     private var setupCompleted = false
@@ -196,6 +200,9 @@ class LiveVoiceSession(
                 }
                 if (level > SPEECH_ACTIVITY_THRESHOLD) {
                     markActivity()
+                    userSpeakingNow = true
+                } else {
+                    userSpeakingNow = false
                 }
                 if (currentState == OrbState.LISTENING || currentState == OrbState.CONNECTING) {
                     onAudioLevel(level)
@@ -511,6 +518,7 @@ class LiveVoiceSession(
         visionLoopJob = scope.launch {
             var lastCameraSentMs = 0L
             var lastScreenSentMs = 0L
+            var lastSeenScreenSeq = com.h4x.assistant.service.H4XAccessibilityService.screenChangeSeq
             while (isActive && active.get()) {
                 val now = SystemClock.elapsedRealtime()
                 if (setupCompleted && !toolRunning.get() && !pcmPlayer.isPlaying()) {
@@ -522,21 +530,29 @@ class LiveVoiceSession(
                         }
                     } else if (
                         prefs.isVisionEnabled() &&
-                        com.h4x.assistant.service.H4XAccessibilityService.instance != null &&
-                        now - lastScreenSentMs >= VISION_FRAME_INTERVAL_MS
+                        com.h4x.assistant.service.H4XAccessibilityService.instance != null
                     ) {
-                        val frame = toolDispatcher.captureScreenJpegForVision()
-                        if (frame != null && !toolRunning.get()) {
-                            lastScreenSentMs = now
-                            val hash = frame.size * 31 + frame.contentHashCode()
-                            if (hash != lastVisionFrameHash) {
-                                lastVisionFrameHash = hash
-                                client?.sendImageFrame(frame)
+                        val curSeq = com.h4x.assistant.service.H4XAccessibilityService.screenChangeSeq
+                        val screenChangedEvent = curSeq != lastSeenScreenSeq && (now - lastScreenSentMs >= MIN_SCREEN_CHANGE_GAP_MS)
+                        val speechTrigger = userSpeakingNow && (now - lastSpeechVisionBurstMs >= MIN_SCREEN_CHANGE_GAP_MS) && (now - lastScreenSentMs >= MIN_SCREEN_CHANGE_GAP_MS)
+                        val periodicDue = (now - lastScreenSentMs) >= VISION_FRAME_INTERVAL_MS
+
+                        if (screenChangedEvent || speechTrigger || periodicDue) {
+                            lastSeenScreenSeq = curSeq
+                            if (speechTrigger) lastSpeechVisionBurstMs = now
+                            val frame = toolDispatcher.captureScreenJpegForVision()
+                            if (frame != null && !toolRunning.get()) {
+                                lastScreenSentMs = SystemClock.elapsedRealtime()
+                                val hash = frame.size * 31 + frame.contentHashCode()
+                                if (hash != lastVisionFrameHash || speechTrigger) {
+                                    lastVisionFrameHash = hash
+                                    client?.sendImageFrame(frame)
+                                }
                             }
                         }
                     }
                 }
-                delay(900L)
+                delay(320L)
             }
         }
     }
@@ -606,9 +622,10 @@ class LiveVoiceSession(
         private const val SILENCE_TIMEOUT_MS = Long.MAX_VALUE // never auto-stop on silence
         private const val SETUP_TIMEOUT_MS = 18_000L
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.05f
-        private const val ECHO_TAIL_MS = 320L
-        private const val CAMERA_FRAME_INTERVAL_MS = 2_200L
-        private const val VISION_FRAME_INTERVAL_MS = 7_500L
+        private const val ECHO_TAIL_MS = 260L
+        private const val CAMERA_FRAME_INTERVAL_MS = 1_500L
+        private const val MIN_SCREEN_CHANGE_GAP_MS = 850L
+        private const val VISION_FRAME_INTERVAL_MS = 2_400L
         private const val SESSION_REFRESH_MS = 510_000L // 8.5 min proactive refresh while idle
         private const val MAX_PENDING_AUDIO_CHUNKS = 100 // ~2s of 20ms PCM
         private const val MAX_RECONNECTS = 12
