@@ -96,7 +96,7 @@ class DirectTools(private val context: Context) {
         // Fallback: query installed applications if OEM launcher query hid any app
         if (matched == null) {
             val allApps = runCatching {
-                pm.getInstalledApplications(PackageManager.MATCH_META_DATA)
+                pm.getInstalledApplications(0)
             }.getOrDefault(emptyList()).mapNotNull { info ->
                 if (pm.getLaunchIntentForPackage(info.packageName) == null) return@mapNotNull null
                 AppTarget(info.packageName, pm.getApplicationLabel(info)?.toString().orEmpty())
