@@ -26,9 +26,10 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
- * Generates images using the user's Gemini API key via official Gemini REST image models
- * (gemini-2.5-flash-image, gemini-2.0-flash-preview-image-generation, imagen-3.0-generate-002 fallback),
- * saves to Phone Gallery (Pictures/H4X), and opens preview card.
+ * Generates images using the user's Gemini API key via current Gemini REST image models
+ * (gemini-2.5-flash-image, gemini-3.1-flash-image-preview, gemini-3-pro-image-preview,
+ * dynamic /v1beta/models discovery, and imagen-4.0 predict fallbacks), saves to
+ * Phone Gallery (Pictures/H4X), and opens a preview card.
  */
 class ImageGenerator(private val context: Context, private val prefs: H4XPreferences) {
 
@@ -53,38 +54,91 @@ class ImageGenerator(private val context: Context, private val prefs: H4XPrefere
         val apiKey = prefs.getApiKey()
             ?: return fail("missing_api_key", "Add your Gemini API key in Settings first.")
 
-        var lastError = "image generation failed"
+        val errors = ArrayList<String>()
 
-        // 1. Try Gemini native image generation models (generateContent)
-        val geminiModels = listOf(
+        // 1. Primary native Gemini image generation models
+        val staticGeminiModels = linkedSetOf(
             "gemini-2.5-flash-image",
-            "gemini-2.0-flash-preview-image-generation",
-            "gemini-2.0-flash-exp-image-generation"
+            "gemini-3.1-flash-image-preview",
+            "gemini-3-pro-image-preview"
         )
-        for (model in geminiModels) {
-            val res = tryGeminiGenerateContent(apiKey, model, prompt)
+
+        for (model in staticGeminiModels) {
+            val res = tryGeminiGenerateContent(apiKey, model, prompt, aspectRatio)
             if (res.first != null) {
                 val (bytes, mime) = res.first!!
                 return finalizeAndReturn(prompt, bytes, mime, model)
             }
-            lastError = res.second ?: lastError
-            // Only fall back when model is unavailable (404) or unsupported; quota errors apply across models
-            if (!lastError.contains("404") && !lastError.contains("not found", ignoreCase = true) &&
-                !lastError.contains("not supported", ignoreCase = true)
-            ) {
-                // Still try next model once in case only one preview model is restricted
+            res.second?.let { errors.add(it) }
+        }
+
+        // 2. Discover any active image models dynamically on this API key
+        val (discoveredGen, discoveredPredict) = discoverImageModels(apiKey)
+        for (model in discoveredGen) {
+            if (model in staticGeminiModels) continue
+            val res = tryGeminiGenerateContent(apiKey, model, prompt, aspectRatio)
+            if (res.first != null) {
+                val (bytes, mime) = res.first!!
+                return finalizeAndReturn(prompt, bytes, mime, model)
+            }
+            res.second?.let { errors.add(it) }
+        }
+
+        // 3. Imagen 4 / discovered Imagen predict fallback
+        val imagenModels = linkedSetOf(
+            "imagen-4.0-fast-generate-001",
+            "imagen-4.0-generate-001"
+        ).apply { addAll(discoveredPredict) }
+
+        for (model in imagenModels) {
+            val res = tryImagenPredict(apiKey, model, prompt, aspectRatio)
+            if (res.first != null) {
+                val (bytes, mime) = res.first!!
+                return finalizeAndReturn(prompt, bytes, mime, model)
+            }
+            res.second?.let { errors.add(it) }
+        }
+
+        val combined = errors.joinToString(" | ").take(320)
+        val friendlyHint = if (combined.contains("quota", ignoreCase = true) ||
+            combined.contains("429") ||
+            combined.contains("billing", ignoreCase = true) ||
+            combined.contains("RESOURCE_EXHAUSTED", ignoreCase = true)
+        ) {
+            "Gemini image generation returned quota/billing limit on this API key: $combined"
+        } else {
+            combined.ifBlank { "No supported image generation model succeeded for this API key." }
+        }
+        return fail("image_generation_failed", friendlyHint)
+    }
+
+    private fun discoverImageModels(apiKey: String): Pair<List<String>, List<String>> {
+        val genModels = ArrayList<String>()
+        val predictModels = ArrayList<String>()
+        val req = Request.Builder()
+            .url("${H4XConstants.GEMINI_REST_BASE}?key=$apiKey&pageSize=100")
+            .build()
+        runCatching {
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use
+                val root = JsonParser.parseString(resp.body?.string().orEmpty()).asJsonObject
+                val arr = root.getAsJsonArray("models") ?: return@use
+                for (el in arr) {
+                    val obj = el.asJsonObject
+                    val rawName = obj.get("name")?.asString?.removePrefix("models/").orEmpty()
+                    if (rawName.isBlank()) continue
+                    val methods = obj.getAsJsonArray("supportedGenerationMethods")
+                        ?.mapNotNull { runCatching { it.asString }.getOrNull() }
+                        .orEmpty()
+                    if ("generateContent" in methods && rawName.contains("image", ignoreCase = true)) {
+                        genModels.add(rawName)
+                    } else if ("predict" in methods && rawName.contains("imagen", ignoreCase = true)) {
+                        predictModels.add(rawName)
+                    }
+                }
             }
         }
-
-        // 2. Fallback to Imagen 3 predict endpoint
-        val imagenRes = tryImagenPredict(apiKey, prompt, aspectRatio)
-        if (imagenRes.first != null) {
-            val (bytes, mime) = imagenRes.first!!
-            return finalizeAndReturn(prompt, bytes, mime, "imagen-3.0-generate-002")
-        }
-        lastError = imagenRes.second ?: lastError
-
-        return fail("image_generation_failed", lastError)
+        return genModels to predictModels
     }
 
     private fun finalizeAndReturn(
@@ -116,22 +170,30 @@ class ImageGenerator(private val context: Context, private val prefs: H4XPrefere
     private fun tryGeminiGenerateContent(
         apiKey: String,
         model: String,
-        prompt: String
+        prompt: String,
+        aspectRatio: String
     ): Pair<Pair<ByteArray, String>?, String?> {
+        val genCfg = JsonObject().apply {
+            add("responseModalities", JsonArray().apply {
+                add("TEXT")
+                add("IMAGE")
+            })
+            val ratio = if (aspectRatio in setOf("1:1", "3:4", "4:3", "9:16", "16:9")) aspectRatio else "1:1"
+            if (ratio != "1:1") {
+                add("imageConfig", JsonObject().apply { addProperty("aspectRatio", ratio) })
+            }
+        }
+
         val payload = JsonObject().apply {
             add("contents", JsonArray().apply {
                 add(JsonObject().apply {
+                    addProperty("role", "user")
                     add("parts", JsonArray().apply {
                         add(JsonObject().apply { addProperty("text", prompt) })
                     })
                 })
             })
-            add("generationConfig", JsonObject().apply {
-                add("responseModalities", JsonArray().apply {
-                    add("TEXT")
-                    add("IMAGE")
-                })
-            })
+            add("generationConfig", genCfg)
         }
 
         val url = "${H4XConstants.GEMINI_REST_BASE}/$model:generateContent?key=$apiKey"
@@ -148,12 +210,12 @@ class ImageGenerator(private val context: Context, private val prefs: H4XPrefere
                         JsonParser.parseString(raw).asJsonObject
                             .getAsJsonObject("error")?.get("message")?.asString
                     }.getOrNull() ?: "HTTP ${resp.code}"
-                    return@use null to "($model) $errMsg"
+                    return@use null to "$model (${resp.code}): ${errMsg.take(120)}"
                 }
                 val root = JsonParser.parseString(raw).asJsonObject
                 val parts = root.getAsJsonArray("candidates")?.firstOrNull()?.asJsonObject
                     ?.getAsJsonObject("content")?.getAsJsonArray("parts")
-                    ?: return@use null to "($model) no content returned"
+                    ?: return@use null to "$model: empty candidate"
 
                 for (p in parts) {
                     val obj = p.asJsonObject
@@ -168,13 +230,14 @@ class ImageGenerator(private val context: Context, private val prefs: H4XPrefere
                         }
                     }
                 }
-                null to "($model) returned text without image"
+                null to "$model: returned text only"
             }
-        }.getOrElse { null to (it.message ?: "network error") }
+        }.getOrElse { null to "$model: ${(it.message ?: "network error").take(80)}" }
     }
 
     private fun tryImagenPredict(
         apiKey: String,
+        model: String,
         prompt: String,
         aspectRatio: String
     ): Pair<Pair<ByteArray, String>?, String?> {
@@ -189,7 +252,7 @@ class ImageGenerator(private val context: Context, private val prefs: H4XPrefere
             })
         }
 
-        val url = "${H4XConstants.GEMINI_REST_BASE}/imagen-3.0-generate-002:predict?key=$apiKey"
+        val url = "${H4XConstants.GEMINI_REST_BASE}/$model:predict?key=$apiKey"
         val req = Request.Builder()
             .url(url)
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
@@ -203,20 +266,20 @@ class ImageGenerator(private val context: Context, private val prefs: H4XPrefere
                         JsonParser.parseString(raw).asJsonObject
                             .getAsJsonObject("error")?.get("message")?.asString
                     }.getOrNull() ?: "HTTP ${resp.code}"
-                    return@use null to "(imagen-3) $errMsg"
+                    return@use null to "$model (${resp.code}): ${errMsg.take(120)}"
                 }
                 val root = JsonParser.parseString(raw).asJsonObject
                 val pred = root.getAsJsonArray("predictions")?.firstOrNull()?.asJsonObject
-                    ?: return@use null to "(imagen-3) empty predictions"
+                    ?: return@use null to "$model: empty predictions"
                 val b64 = pred.get("bytesBase64Encoded")?.asString.orEmpty()
                 val mime = pred.get("mimeType")?.asString ?: "image/png"
                 if (b64.isNotBlank()) {
                     (Base64.decode(b64, Base64.DEFAULT) to mime) to null
                 } else {
-                    null to "(imagen-3) missing image bytes"
+                    null to "$model: missing image bytes"
                 }
             }
-        }.getOrElse { null to (it.message ?: "network error") }
+        }.getOrElse { null to "$model: ${(it.message ?: "network error").take(80)}" }
     }
 
     private fun saveToGallery(bytes: ByteArray, mime: String): Pair<String, Uri?> {
