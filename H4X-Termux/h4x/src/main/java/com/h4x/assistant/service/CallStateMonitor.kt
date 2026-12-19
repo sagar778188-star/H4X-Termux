@@ -33,7 +33,8 @@ class CallStateMonitor(context: Context) {
 
     @SuppressLint("MissingPermission")
     fun start() {
-        if (started || tm == null) return
+        val mgr = tm ?: return
+        if (started) return
         if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_PHONE_STATE)
             != PackageManager.PERMISSION_GRANTED
         ) {
@@ -47,7 +48,7 @@ class CallStateMonitor(context: Context) {
                 }
             }
             telephonyCallback = cb
-            runCatching { tm.registerTelephonyCallback(appContext.mainExecutor, cb) }
+            runCatching { mgr.registerTelephonyCallback(appContext.mainExecutor, cb) }
         } else {
             @Suppress("DEPRECATION")
             val listener = object : PhoneStateListener() {
@@ -58,19 +59,20 @@ class CallStateMonitor(context: Context) {
             }
             legacyListener = listener
             @Suppress("DEPRECATION")
-            runCatching { tm.listen(listener, PhoneStateListener.LISTEN_CALL_STATE) }
+            runCatching { mgr.listen(listener, PhoneStateListener.LISTEN_CALL_STATE) }
         }
     }
 
     fun stop() {
-        if (!started || tm == null) return
+        val mgr = tm ?: return
+        if (!started) return
         started = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            telephonyCallback?.let { runCatching { tm.unregisterTelephonyCallback(it) } }
+            telephonyCallback?.let { runCatching { mgr.unregisterTelephonyCallback(it) } }
             telephonyCallback = null
         } else {
             @Suppress("DEPRECATION")
-            legacyListener?.let { runCatching { tm.listen(it, PhoneStateListener.LISTEN_NONE) } }
+            legacyListener?.let { runCatching { mgr.listen(it, PhoneStateListener.LISTEN_NONE) } }
             legacyListener = null
         }
     }
