@@ -55,9 +55,11 @@ import com.h4x.assistant.ui.settings.AccessibilityExplainerView
 import com.h4x.assistant.ui.settings.ApiKeyEntryView
 import com.h4x.assistant.ui.settings.NameEntryView
 import com.h4x.assistant.ui.settings.AccountsScreen
+import com.h4x.assistant.ui.settings.MemoryScreen
 import com.h4x.assistant.ui.settings.NotesScreen
 import com.h4x.assistant.ui.settings.SettingsScreen
 import com.h4x.assistant.ui.settings.TermuxSetupView
+import com.h4x.assistant.ui.settings.VoiceLockScreen
 import com.h4x.assistant.ui.settings.VoicePickerScreen
 import com.h4x.assistant.ui.theme.H4XTheme
 import com.h4x.assistant.ui.theme.H4XTypography
@@ -74,7 +76,9 @@ class MainActivity : ComponentActivity() {
         ACCESSIBILITY_EXPLAINER,
         TERMUX_SETUP,
         ACCOUNTS,
-        NOTES
+        NOTES,
+        VOICE_LOCK,
+        MEMORY
     }
 
     private lateinit var controller: H4XController
@@ -117,12 +121,13 @@ class MainActivity : ComponentActivity() {
             val micMuted by controller.micMuted.collectAsState()
             val chatEntries by controller.chatEntries.collectAsState()
             val transientError by controller.transientError.collectAsState()
+            val speakerVerdict by controller.speakerVerdict.collectAsState()
 
             var route by remember { mutableStateOf(Route.HOME) }
 
             BackHandler(enabled = route != Route.HOME) {
                 route = when (route) {
-                    Route.API_KEY, Route.NAME_ENTRY, Route.VOICE_PICKER, Route.ACCESSIBILITY_EXPLAINER, Route.TERMUX_SETUP, Route.ACCOUNTS -> Route.SETTINGS
+                    Route.API_KEY, Route.NAME_ENTRY, Route.VOICE_PICKER, Route.ACCESSIBILITY_EXPLAINER, Route.TERMUX_SETUP, Route.ACCOUNTS, Route.VOICE_LOCK, Route.MEMORY -> Route.SETTINGS
                     Route.NOTES -> Route.ACCOUNTS
                     Route.SETTINGS -> Route.HOME
                     Route.HOME -> Route.HOME
@@ -152,6 +157,7 @@ class MainActivity : ComponentActivity() {
                                 voiceGenderLabel = H4XConstants.voiceGenderLabel(selectedVoice),
                                 chatEntries = chatEntries,
                                 transientError = transientError,
+                                speakerVerdict = speakerVerdict,
                                 onOrbTap = { controller.toggleManualSession() },
                                 onEndSession = { controller.endLiveSession() },
                                 onToggleMute = { controller.toggleMicMute() },
@@ -201,7 +207,11 @@ class MainActivity : ComponentActivity() {
                                     route = Route.TERMUX_SETUP
                                 },
                                 onOpenAccounts = { route = Route.ACCOUNTS },
-                                onOpenNotes = { route = Route.NOTES }
+                                onOpenNotes = { route = Route.NOTES },
+                                onOpenVoiceLock = { route = Route.VOICE_LOCK },
+                                onOpenMemory = { route = Route.MEMORY },
+                                onPersonaModeChanged = { mode -> controller.setPersonaMode(mode) },
+                                onRequestCallPermissions = { requestCallPermissionsIfNeeded() }
                             )
 
                             Route.API_KEY -> ApiKeyEntryView(
@@ -247,6 +257,14 @@ class MainActivity : ComponentActivity() {
 
                             Route.NOTES -> NotesScreen(
                                 onBack = { route = Route.ACCOUNTS }
+                            )
+
+                            Route.VOICE_LOCK -> VoiceLockScreen(
+                                onBack = { route = Route.SETTINGS }
+                            )
+
+                            Route.MEMORY -> MemoryScreen(
+                                onBack = { route = Route.SETTINGS }
                             )
                         }
                     }
@@ -343,6 +361,18 @@ class MainActivity : ComponentActivity() {
             H4XFloatingOverlayService.sync(this, controller.prefs.isFloatingOverlayEnabled())
         } else {
             permissionLauncher.launch(missing.toTypedArray())
+        }
+    }
+
+    private fun requestCallPermissionsIfNeeded() {
+        val needed = listOf(
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.ANSWER_PHONE_CALLS
+        ).filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (needed.isNotEmpty()) {
+            permissionLauncher.launch(needed.toTypedArray())
         }
     }
 

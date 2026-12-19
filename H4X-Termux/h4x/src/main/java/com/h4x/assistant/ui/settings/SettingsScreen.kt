@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,7 +31,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.h4x.assistant.audio.OwnerVoiceGuard
+import com.h4x.assistant.data.ConversationMemoryStore
 import com.h4x.assistant.data.H4XConstants
+import com.h4x.assistant.data.H4XPreferences
 import com.h4x.assistant.service.H4XAccessibilityService
 import com.h4x.assistant.tools.TermuxBridge
 import com.h4x.assistant.ui.theme.H4XTypography
@@ -58,7 +62,11 @@ fun SettingsScreen(
     onOpenPhoneControlExplainer: () -> Unit,
     onOpenTermuxSetup: () -> Unit,
     onOpenAccounts: () -> Unit = {},
-    onOpenNotes: () -> Unit = {}
+    onOpenNotes: () -> Unit = {},
+    onOpenVoiceLock: () -> Unit = {},
+    onOpenMemory: () -> Unit = {},
+    onPersonaModeChanged: (String) -> Unit = {},
+    onRequestCallPermissions: () -> Unit = {}
 ) {
     val palette = LocalH4XPalette.current
     val context = LocalContext.current
@@ -71,8 +79,16 @@ fun SettingsScreen(
     var termuxStatus by remember {
         mutableStateOf(termuxBridge.diagnoseStatus())
     }
-    val keepPrefs = remember { com.h4x.assistant.data.H4XPreferences(context.applicationContext) }
+    val keepPrefs = remember { H4XPreferences(context.applicationContext) }
     var keepAlive by remember { mutableStateOf(keepPrefs.isAccessibilityKeepAlive()) }
+    var noiseMode by remember { mutableStateOf(keepPrefs.getNoiseFilterMode()) }
+    var personaMode by remember { mutableStateOf(keepPrefs.getPersonaMode()) }
+    var autoAnswerCalls by remember { mutableStateOf(keepPrefs.isAutoAnswerCallsEnabled()) }
+    val memoryStore = remember { ConversationMemoryStore.get(context.applicationContext) }
+    val facts by memoryStore.facts.collectAsState()
+    val factsCount = facts.size
+    val voiceLockMode = keepPrefs.getVoiceLockMode()
+    val voiceEnrolled = OwnerVoiceGuard.isEnrolled(context)
     var overlayGranted by remember {
         mutableStateOf(android.provider.Settings.canDrawOverlays(context))
     }
@@ -161,6 +177,47 @@ fun SettingsScreen(
                 onClick = onOpenVoicePicker
             )
 
+            SettingsActionRow(
+                label = "talk style",
+                value = if (personaMode == "partner") "bf / gf funny" else "best buddy",
+                onClick = {
+                    val next = if (personaMode == "partner") "buddy" else "partner"
+                    personaMode = next
+                    onPersonaModeChanged(next)
+                }
+            )
+
+            SettingsActionRow(
+                label = "voice lock",
+                value = when {
+                    !voiceEnrolled -> "set up"
+                    voiceLockMode == "strict" -> "owner only"
+                    voiceLockMode == "warn" -> "protect & tease"
+                    else -> "off"
+                },
+                onClick = onOpenVoiceLock
+            )
+
+            SettingsActionRow(
+                label = "noise filter",
+                value = noiseMode,
+                onClick = {
+                    val next = when (noiseMode) {
+                        "clean" -> "max"
+                        "max" -> "off"
+                        else -> "clean"
+                    }
+                    noiseMode = next
+                    keepPrefs.setNoiseFilterMode(next)
+                }
+            )
+
+            SettingsActionRow(
+                label = "memory",
+                value = "$factsCount saved",
+                onClick = onOpenMemory
+            )
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -213,6 +270,17 @@ fun SettingsScreen(
                 onClick = {
                     keepAlive = !keepAlive
                     keepPrefs.setAccessibilityKeepAlive(keepAlive)
+                }
+            )
+
+            SettingsActionRow(
+                label = "auto answer calls",
+                value = if (autoAnswerCalls) "on (speaker)" else "off",
+                onClick = {
+                    val next = !autoAnswerCalls
+                    autoAnswerCalls = next
+                    keepPrefs.setAutoAnswerCallsEnabled(next)
+                    if (next) onRequestCallPermissions()
                 }
             )
 

@@ -142,6 +142,25 @@ class GeminiLiveClient(
         webSocket?.send(gson.toJson(root))
     }
 
+    /** Injects background system context (e.g. speaker lock or incoming call) without forcing a turn. */
+    fun sendContextNote(note: String) {
+        val parts = JsonArray().apply {
+            add(JsonObject().apply { addProperty("text", note) })
+        }
+        val turn = JsonObject().apply {
+            addProperty("role", "user")
+            add("parts", parts)
+        }
+        val clientContent = JsonObject().apply {
+            add("turns", JsonArray().apply { add(turn) })
+            addProperty("turnComplete", false)
+        }
+        val root = JsonObject().apply {
+            add("clientContent", clientContent)
+        }
+        webSocket?.send(gson.toJson(root))
+    }
+
     fun sendToolResponses(responses: List<Pair<FunctionCallItem, JsonObject>>) {
         val list = JsonArray()
         for ((call, resultObj) in responses) {
@@ -300,8 +319,8 @@ class GeminiLiveClient(
                 addProperty("disabled", false)
                 addProperty("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                 addProperty("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                addProperty("prefixPaddingMs", 20)
-                addProperty("silenceDurationMs", 400)
+                addProperty("prefixPaddingMs", 40)
+                addProperty("silenceDurationMs", 550)
             }
             add("realtimeInputConfig", JsonObject().apply {
                 add("automaticActivityDetection", vad)
@@ -312,9 +331,9 @@ class GeminiLiveClient(
             add("inputAudioTranscription", JsonObject())
             add("outputAudioTranscription", JsonObject())
             add("contextWindowCompression", JsonObject().apply {
-                addProperty("triggerTokens", 12000)
+                addProperty("triggerTokens", 64000)
                 add("slidingWindow", JsonObject().apply {
-                    addProperty("targetTokens", 6000)
+                    addProperty("targetTokens", 32000)
                 })
             })
             if (includeTools) {

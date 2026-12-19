@@ -213,6 +213,56 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "answer_call",
+                    "Answer an incoming ringing phone call on loudspeaker so H4X can interact while you are near the phone.",
+                    props = mapOf(
+                        "speakerphone" to prop("boolean", "Enable loudspeaker after answering (default true)")
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "end_call",
+                    "Hang up the current ringing or active phone call."
+                )
+            )
+
+            add(
+                decl(
+                    "remember_fact",
+                    "Save an important fact about the user, their friends, projects, or preferences into permanent long-term memory.",
+                    props = mapOf(
+                        "fact" to prop("string", "Clear, short fact to remember across sessions"),
+                        "category" to prop("string", "Category such as personal, project, preference, friend")
+                    ),
+                    required = listOf("fact")
+                )
+            )
+
+            add(
+                decl(
+                    "recall_memory",
+                    "Search saved long-term memories and recent past conversation turns.",
+                    props = mapOf(
+                        "query" to prop("string", "Keyword or topic to recall (leave empty for recent summary)")
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "forget_fact",
+                    "Delete saved long-term memory matching a keyword when the user asks to forget something.",
+                    props = mapOf(
+                        "query" to prop("string", "Keyword to forget")
+                    ),
+                    required = listOf("query")
+                )
+            )
+
+            add(
+                decl(
                     "set_voice",
                     "Switch H4X's voice to one of the 8 built-in voices.",
                     props = mapOf(

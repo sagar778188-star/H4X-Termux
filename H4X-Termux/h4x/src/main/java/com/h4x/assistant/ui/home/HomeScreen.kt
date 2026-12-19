@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.h4x.assistant.audio.OwnerVoiceGuard
 import com.h4x.assistant.service.H4XController
 import com.h4x.assistant.tools.TermuxBridge
 import com.h4x.assistant.tools.TermuxLiveBridge
@@ -104,6 +105,7 @@ fun HomeScreen(
     voiceGenderLabel: String,
     chatEntries: List<H4XController.ChatEntry>,
     transientError: String?,
+    speakerVerdict: OwnerVoiceGuard.SpeakerVerdict = OwnerVoiceGuard.SpeakerVerdict.UNENROLLED,
     onOrbTap: () -> Unit,
     onEndSession: () -> Unit,
     onToggleMute: () -> Unit,
@@ -167,6 +169,8 @@ fun HomeScreen(
         debugState != null -> effectiveState.statusLabel()
         !hasApiKey -> "add your api key in settings"
         inSession && micMuted && effectiveState == OrbState.LISTENING -> "muted"
+        inSession && speakerVerdict == OwnerVoiceGuard.SpeakerVerdict.GUEST -> "guest voice locked"
+        inSession && speakerVerdict == OwnerVoiceGuard.SpeakerVerdict.OWNER && effectiveState == OrbState.LISTENING -> "listening · owner"
         else -> effectiveState.statusLabel()
     }
 

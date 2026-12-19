@@ -28,6 +28,7 @@ class H4XForegroundService : Service() {
     private var watchdogThread: HandlerThread? = null
     private var watchdogHandler: Handler? = null
     private var a11yObserver: ContentObserver? = null
+    private var callMonitor: CallStateMonitor? = null
 
     private val watchdogTick = object : Runnable {
         override fun run() {
@@ -121,6 +122,9 @@ class H4XForegroundService : Service() {
         }
 
         startWatchdog()
+        if (callMonitor == null) {
+            callMonitor = CallStateMonitor(applicationContext).also { it.start() }
+        }
         val controller = H4XController.getInstance(this)
         controller.ensureWakeListeningIfStandby()
         H4XFloatingOverlayService.sync(this, controller.prefs.isFloatingOverlayEnabled())
@@ -129,6 +133,8 @@ class H4XForegroundService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        callMonitor?.stop()
+        callMonitor = null
         stopWatchdog()
         runCatching {
             if (wakeLock?.isHeld == true) {

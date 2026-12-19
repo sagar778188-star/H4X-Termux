@@ -3,6 +3,7 @@ package com.h4x.assistant.tools
 import android.content.Context
 import com.google.gson.JsonObject
 import com.h4x.assistant.agent.AgentOverlay
+import com.h4x.assistant.data.ConversationMemoryStore
 import com.h4x.assistant.data.H4XConstants
 import com.h4x.assistant.data.H4XPreferences
 import java.util.ArrayDeque
@@ -29,10 +30,14 @@ class ToolDispatcher(
     private val directTools = DirectTools(context.applicationContext)
     private val termuxBridge = TermuxBridge(context.applicationContext, screenInspector)
     private val youTubeAnalyzer = YouTubeAnalyzer(prefs)
+    private val memoryStore = ConversationMemoryStore.get(context.applicationContext)
     private val executor = Executors.newSingleThreadExecutor()
 
     @Volatile
     var onScreenImageCaptured: ((ByteArray) -> Unit)? = null
+
+    @Volatile
+    var guestVoiceLocked: Boolean = false
 
     private val cancelled = AtomicBoolean(false)
     private var stepsUsed = 0
@@ -43,6 +48,7 @@ class ToolDispatcher(
 
     fun resetTaskState() {
         cancelled.set(false)
+        guestVoiceLocked = false
         stepsUsed = 0
         lastActionSignature = ""
         repeatCount = 0
@@ -67,6 +73,16 @@ class ToolDispatcher(
     fun dispatch(name: String, args: JsonObject): JsonObject {
         if (cancelled.get()) {
             return recordAndReturn(name, fail("cancelled", "Stopped by user."))
+        }
+
+        if (guestVoiceLocked && name in PROTECTED_TOOLS) {
+            return recordAndReturn(
+                name,
+                fail(
+                    "owner_voice_locked",
+                    "Current speaker's voice does not match the owner's enrolled voiceprint. Do not run actions or share personal data until the owner speaks."
+                )
+            )
         }
 
         if (name != "task_done" && stepsUsed >= MAX_STEPS) {
@@ -176,6 +192,39 @@ class ToolDispatcher(
                 name = args.str("name"),
                 userConfirmed = args.bool("user_confirmed", false)
             )
+            "answer_call" -> directTools.answerIncomingCall(
+                enableSpeakerphone = args.bool("speakerphone", true)
+            )
+            "end_call" -> directTools.endActiveCall()
+            "remember_fact" -> {
+                val saved = memoryStore.rememberFact(
+                    fact = args.str("fact"),
+                    category = args.str("category", "general")
+                )
+                if (saved != null) {
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("message", "Remembered: ${saved.fact}")
+                    }
+                } else {
+                    fail("invalid_arg", "Fact cannot be empty.")
+                }
+            }
+            "recall_memory" -> {
+                val summary = memoryStore.recall(args.str("query"))
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("memory", summary)
+                }
+            }
+            "forget_fact" -> {
+                val removed = memoryStore.forgetMatching(args.str("query"))
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("removed_count", removed)
+                    addProperty("message", if (removed > 0) "Forgot $removed saved item(s)." else "No matching memory found.")
+                }
+            }
             "termux_run_command" -> termuxBridge.runCommand(
                 command = args.str("command"),
                 background = args.bool("background", true)
@@ -372,5 +421,11 @@ class ToolDispatcher(
         private const val MAX_STEPS = 20
         private const val TOOL_TIMEOUT_SECONDS = 25L
         private const val MAX_AUDIT_ENTRIES = 50
+        private val PROTECTED_TOOLS = setOf(
+            "inspect_screen", "tap", "tap_at", "swipe_screen", "type_text", "scroll",
+            "press_key", "open_app", "open_url", "call_contact", "answer_call", "end_call",
+            "chat_send_message", "termux_run_command", "termux_type", "open_agent",
+            "save_note", "copy_agent_code", "remember_fact", "forget_fact", "recall_memory"
+        )
     }
 }

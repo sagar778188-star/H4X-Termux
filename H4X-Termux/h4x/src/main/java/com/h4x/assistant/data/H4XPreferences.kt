@@ -199,16 +199,24 @@ class H4XPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_ACCESSIBILITY_PROMPT_SHOWN, true).apply()
     }
 
-    // ---- Generic secure storage (accounts, agent keys) ----
+    // ---- Generic secure storage (accounts, agent keys, voiceprint) ----
     fun secureGet(key: String): String? = runCatching {
         securePrefs.getString(key, null)?.ifBlank { null }
-    }.getOrNull()
+    }.getOrElse {
+        appContext.getSharedPreferences(SECURE_FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(key, null)?.ifBlank { null }
+    }
 
     fun securePut(key: String, value: String?) {
         runCatching {
             securePrefs.edit().apply {
                 if (value.isNullOrEmpty()) remove(key) else putString(key, value)
             }.apply()
+        }.onFailure {
+            appContext.getSharedPreferences(SECURE_FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().apply {
+                    if (value.isNullOrEmpty()) remove(key) else putString(key, value)
+                }.apply()
         }
     }
 
@@ -237,6 +245,41 @@ class H4XPreferences(context: Context) {
 
     fun setAccessibilityKeepAlive(enabled: Boolean) {
         prefs.edit().putBoolean("a11y_keep_alive", enabled).apply()
+    }
+
+    // ---- Audio noise filter, owner voice lock, persona, call settings ----
+    fun getNoiseFilterMode(): String = prefs.getString("noise_filter_mode", "clean") ?: "clean"
+
+    fun setNoiseFilterMode(mode: String) {
+        val next = if (mode in setOf("clean", "max", "off")) mode else "clean"
+        prefs.edit().putString("noise_filter_mode", next).apply()
+    }
+
+    fun getVoiceLockMode(): String = prefs.getString("voice_lock_mode", "off") ?: "off"
+
+    fun setVoiceLockMode(mode: String) {
+        val next = if (mode in setOf("off", "warn", "strict")) mode else "off"
+        prefs.edit().putString("voice_lock_mode", next).apply()
+    }
+
+    fun getVoiceLockSensitivity(): String = prefs.getString("voice_lock_sens", "balanced") ?: "balanced"
+
+    fun setVoiceLockSensitivity(sens: String) {
+        val next = if (sens in setOf("balanced", "strict", "relaxed")) sens else "balanced"
+        prefs.edit().putString("voice_lock_sens", next).apply()
+    }
+
+    fun getPersonaMode(): String = prefs.getString("persona_mode", "partner") ?: "partner"
+
+    fun setPersonaMode(mode: String) {
+        val next = if (mode in setOf("partner", "buddy")) mode else "partner"
+        prefs.edit().putString("persona_mode", next).apply()
+    }
+
+    fun isAutoAnswerCallsEnabled(): Boolean = prefs.getBoolean("auto_answer_calls", false)
+
+    fun setAutoAnswerCallsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_answer_calls", enabled).apply()
     }
 
     private fun refreshKeyFlows() {

@@ -6,6 +6,7 @@ import com.google.gson.JsonObject
 import com.h4x.assistant.audio.AudioSessionRouter
 import com.h4x.assistant.audio.ChimePlayer
 import com.h4x.assistant.audio.MicRecorder
+import com.h4x.assistant.audio.OwnerVoiceGuard
 import com.h4x.assistant.audio.PcmPlayer
 import com.h4x.assistant.data.H4XPreferences
 import com.h4x.assistant.tools.ToolDispatcher
@@ -34,6 +35,7 @@ class LiveVoiceSession(
     private val onUserTranscript: (String) -> Unit,
     private val onAssistantTranscript: (String) -> Unit,
     private val onTurnBoundary: () -> Unit,
+    private val onSpeakerVerdictChanged: (OwnerVoiceGuard.SpeakerVerdict) -> Unit = {},
     private val onError: (String) -> Unit,
     private val onSessionFinished: () -> Unit
 ) {
@@ -91,6 +93,22 @@ class LiveVoiceSession(
     private var silenceWatchJob: Job? = null
     private var setupTimeoutJob: Job? = null
     private var visionLoopJob: Job? = null
+    private var speakerMonitor: OwnerVoiceGuard.LiveMonitor? = null
+
+    private fun initSpeakerMonitor() {
+        val lockMode = prefs.getVoiceLockMode()
+        val profile = OwnerVoiceGuard.getProfile(context)
+        if (lockMode == "off" || profile == null) {
+            speakerMonitor = null
+            toolDispatcher.guestVoiceLocked = false
+            onSpeakerVerdictChanged(OwnerVoiceGuard.SpeakerVerdict.UNENROLLED)
+        } else {
+            val thresh = OwnerVoiceGuard.thresholdForSensitivity(prefs.getVoiceLockSensitivity())
+            speakerMonitor = OwnerVoiceGuard.LiveMonitor(profile, thresh)
+            toolDispatcher.guestVoiceLocked = false
+            onSpeakerVerdictChanged(OwnerVoiceGuard.SpeakerVerdict.UNKNOWN)
+        }
+    }
 
     fun start() {
         if (!active.compareAndSet(false, true)) return
@@ -102,6 +120,7 @@ class LiveVoiceSession(
         }
 
         toolDispatcher.resetTaskState()
+        initSpeakerMonitor()
         pendingToolScreenshot = null
         toolDispatcher.onScreenImageCaptured = { jpeg ->
             if (active.get() && setupCompleted) {
@@ -119,10 +138,38 @@ class LiveVoiceSession(
         markActivity()
 
         val micStarted = micRecorder.start(
-            preferVoiceRecognition = true,
+            preferVoiceRecognition = false,
+            noiseFilterModeProvider = { prefs.getNoiseFilterMode() },
             onChunk = { pcm ->
                 if (!active.get() || toolRunning.get()) return@start
-                val sendSilence = micMuted.get() || isEchoBlocked()
+                val echoOrMute = micMuted.get() || isEchoBlocked()
+                var strictGuestMute = false
+
+                if (!echoOrMute) {
+                    val mon = speakerMonitor
+                    val lockMode = prefs.getVoiceLockMode()
+                    if (mon != null && lockMode != "off") {
+                        val changed = mon.feed(pcm, SystemClock.elapsedRealtime())
+                        if (changed != null) {
+                            val isGuest = changed == OwnerVoiceGuard.SpeakerVerdict.GUEST
+                            toolDispatcher.guestVoiceLocked = isGuest
+                            onSpeakerVerdictChanged(changed)
+                            if (setupCompleted) {
+                                val cue = if (isGuest) {
+                                    "[VOICE LOCK: GUEST (${mon.lastScorePct}% match). Current speaker is NOT ${prefs.getUserName()}. Do NOT call them ${prefs.getUserName()}, do NOT share private memories or run phone tools; playfully tease them!]"
+                                } else {
+                                    "[VOICE LOCK: OWNER (${mon.lastScorePct}% match). Verified owner ${prefs.getUserName()} is speaking again.]"
+                                }
+                                client?.sendContextNote(cue)
+                            }
+                        }
+                        if (lockMode == "strict" && mon.currentVerdict == OwnerVoiceGuard.SpeakerVerdict.GUEST) {
+                            strictGuestMute = true
+                        }
+                    }
+                }
+
+                val sendSilence = echoOrMute || strictGuestMute
                 if (setupCompleted) {
                     val payload = if (sendSilence) {
                         if (pcm.size == MicRecorder.CHUNK_BYTES) SILENCE_CHUNK else ByteArray(pcm.size)
@@ -216,6 +263,12 @@ class LiveVoiceSession(
         }
     }
 
+    fun sendSystemHint(hint: String) {
+        if (active.get() && setupCompleted && hint.isNotBlank()) {
+            scope.launch { client?.sendContextNote(hint) }
+        }
+    }
+
     fun requestVoiceReconnect() {
         pendingVoiceReconnect.set(true)
         if (active.get() && setupCompleted && !pcmPlayer.isPlaying() && !toolRunning.get()) {
@@ -253,9 +306,11 @@ class LiveVoiceSession(
 
         val selectedVoice = prefs.getVoice()
         val prompt = PromptBuilder.build(
+            context = context,
             userName = prefs.getUserName(),
             language = prefs.getLanguage(),
-            voiceName = selectedVoice
+            voiceName = selectedVoice,
+            personaMode = prefs.getPersonaMode()
         )
 
         newClient.connect(
@@ -516,6 +571,10 @@ class LiveVoiceSession(
         micRecorder.stop()
         pcmPlayer.stop()
         audioRouter.release()
+        speakerMonitor?.reset()
+        speakerMonitor = null
+        toolDispatcher.guestVoiceLocked = false
+        onSpeakerVerdictChanged(OwnerVoiceGuard.SpeakerVerdict.UNENROLLED)
         onPhoneTaskRunning(false)
         onAudioLevel(0f)
         if (notify) {

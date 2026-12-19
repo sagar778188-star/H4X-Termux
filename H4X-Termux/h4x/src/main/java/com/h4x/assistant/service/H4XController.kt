@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import com.h4x.assistant.audio.OwnerVoiceGuard
+import com.h4x.assistant.data.ConversationMemoryStore
 import com.h4x.assistant.data.H4XPreferences
 import com.h4x.assistant.live.LiveVoiceSession
 import com.h4x.assistant.tools.ToolDispatcher
@@ -38,6 +40,7 @@ class H4XController private constructor(context: Context) {
 
     private val appContext = context.applicationContext
     val prefs = H4XPreferences(appContext)
+    private val memoryStore = ConversationMemoryStore.get(appContext)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val micExecutor = Executors.newSingleThreadExecutor()
@@ -75,6 +78,9 @@ class H4XController private constructor(context: Context) {
 
     private val _chatEntries = MutableStateFlow<List<ChatEntry>>(emptyList())
     val chatEntries: StateFlow<List<ChatEntry>> = _chatEntries.asStateFlow()
+
+    private val _speakerVerdict = MutableStateFlow(OwnerVoiceGuard.SpeakerVerdict.UNENROLLED)
+    val speakerVerdict: StateFlow<OwnerVoiceGuard.SpeakerVerdict> = _speakerVerdict.asStateFlow()
 
     @Volatile
     private var activeSession: LiveVoiceSession? = null
@@ -167,6 +173,33 @@ class H4XController private constructor(context: Context) {
     fun selectVoice(voiceName: String) {
         prefs.setVoice(voiceName)
         activeSession?.requestVoiceReconnect()
+    }
+
+    fun setPersonaMode(mode: String) {
+        prefs.setPersonaMode(mode)
+        activeSession?.requestVoiceReconnect()
+    }
+
+    fun onIncomingCallRinging() {
+        activeSession?.sendSystemHint(
+            "[INCOMING CALL RINGING on ${prefs.getUserName()}'s phone! Tell them playfully if you are listening, and if they say pick up/utha le, call answer_call().]"
+        )
+    }
+
+    fun startAssistantForCall() {
+        micExecutor.execute {
+            if (activeSession != null) {
+                activeSession?.sendSystemHint(
+                    "[CALL ANSWERED on loudspeaker! Greet the caller politely/playfully and help while ${prefs.getUserName()} is nearby.]"
+                )
+                return@execute
+            }
+            if (!hasRecordAudioPermission() || prefs.getApiKey().isNullOrBlank()) return@execute
+            wakeWordEngine.stopSync()
+            startLiveSessionInternal(
+                initialUserText = "An incoming phone call was just answered on loudspeaker. Greet the caller naturally and listen carefully."
+            )
+        }
     }
 
     fun toggleVision() {
@@ -282,6 +315,7 @@ class H4XController private constructor(context: Context) {
             onUserTranscript = { chunk -> streamTranscript(ChatRole.USER, chunk) },
             onAssistantTranscript = { chunk -> streamTranscript(ChatRole.ASSISTANT, chunk) },
             onTurnBoundary = { resetStreamingTurnIds() },
+            onSpeakerVerdictChanged = { verdict -> _speakerVerdict.value = verdict },
             onError = { err -> showTransientError(err) },
             onSessionFinished = { handleSessionFinished() }
         )
@@ -300,6 +334,7 @@ class H4XController private constructor(context: Context) {
             _orbState.value = OrbState.STANDBY
             _audioLevel.value = 0f
             _phoneTaskRunning.value = false
+            _speakerVerdict.value = OwnerVoiceGuard.SpeakerVerdict.UNENROLLED
             resetStreamingTurnIds()
             if (prefs.isWakeWordEnabled() && hasRecordAudioPermission()) {
                 H4XForegroundService.updateNotificationState(appContext, taskRunning = false)
@@ -365,8 +400,17 @@ class H4XController private constructor(context: Context) {
     }
 
     private fun resetStreamingTurnIds() {
+        val current = _chatEntries.value
+        val uId = activeUserTranscriptId
+        val aId = activeAssistantTranscriptId
         activeUserTranscriptId = null
         activeAssistantTranscriptId = null
+        if (uId != null) {
+            current.firstOrNull { it.id == uId }?.let { memoryStore.recordTurn("user", it.text) }
+        }
+        if (aId != null) {
+            current.firstOrNull { it.id == aId }?.let { memoryStore.recordTurn("assistant", it.text) }
+        }
     }
 
     private fun mergeTranscriptPieces(existing: String, chunk: String): String {

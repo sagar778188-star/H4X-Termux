@@ -6,11 +6,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.provider.AlarmClock
 import android.provider.ContactsContract
+import android.telecom.TelecomManager
 import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import com.google.gson.JsonObject
@@ -220,6 +223,69 @@ class DirectTools(private val context: Context) {
             ok("Calling $query")
         }.getOrElse {
             fail("call_failed", it.message ?: "Could not place call.")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun answerIncomingCall(enableSpeakerphone: Boolean = true): JsonObject {
+        val granted = runBlocking {
+            PermissionProxyActivity.ensurePermissions(
+                context,
+                arrayOf(Manifest.permission.ANSWER_PHONE_CALLS, Manifest.permission.READ_PHONE_STATE)
+            )
+        }
+        if (!granted) {
+            return fail("permission_denied", "Answer phone calls permission was denied.")
+        }
+        val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            ?: return fail("unavailable", "Telecom service is unavailable.")
+        val answered = runCatching {
+            tm.acceptRingingCall()
+            true
+        }.getOrDefault(false)
+        if (!answered) {
+            return fail("no_ringing_call", "Could not accept an incoming ringing call right now.")
+        }
+        if (enableSpeakerphone) {
+            enableLoudspeakerForCall()
+        }
+        return ok(
+            "Answered incoming call on loudspeaker. Note: Android allows H4X to talk/listen through the room loudspeaker when you are nearby, though OS restrictions block direct cellular audio stream injection."
+        )
+    }
+
+    @Suppress("DEPRECATION")
+    fun endActiveCall(): JsonObject {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return fail("unsupported", "Ending calls programmatically requires Android 9+.")
+        }
+        val granted = runBlocking {
+            PermissionProxyActivity.ensurePermissions(
+                context,
+                arrayOf(Manifest.permission.ANSWER_PHONE_CALLS)
+            )
+        }
+        if (!granted) {
+            return fail("permission_denied", "Answer phone calls permission was denied.")
+        }
+        val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            ?: return fail("unavailable", "Telecom service is unavailable.")
+        val ended = runCatching { tm.endCall() }.getOrDefault(false)
+        return if (ended) ok("Call ended.") else fail("end_call_failed", "No active call could be ended.")
+    }
+
+    @Suppress("DEPRECATION")
+    private fun enableLoudspeakerForCall() {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val speaker = am.availableCommunicationDevices.firstOrNull {
+                it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            }
+            if (speaker != null) {
+                runCatching { am.setCommunicationDevice(speaker) }
+            }
+        } else {
+            runCatching { am.isSpeakerphoneOn = true }
         }
     }
 

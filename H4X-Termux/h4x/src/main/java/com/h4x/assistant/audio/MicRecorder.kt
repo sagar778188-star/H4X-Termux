@@ -5,14 +5,15 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Process
 import android.os.SystemClock
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.sqrt
 
 /**
- * Captures 16 kHz mono 16-bit PCM audio in 20 ms chunks (640 bytes) with AEC and NS.
+ * Captures 16 kHz mono 16-bit PCM audio in 20 ms chunks (640 bytes) with hardware
+ * AEC + NS + AGC plus software DSP speech cleaning for noisy environments.
  */
 class MicRecorder {
 
@@ -21,15 +22,19 @@ class MicRecorder {
     private var audioRecord: AudioRecord? = null
     private var aec: AcousticEchoCanceler? = null
     private var ns: NoiseSuppressor? = null
+    private var agc: AutomaticGainControl? = null
+    private val noiseFilter = SpeechNoiseFilter()
 
     @SuppressLint("MissingPermission")
     fun start(
         preferVoiceRecognition: Boolean = false,
+        noiseFilterModeProvider: () -> String = { "clean" },
         onChunk: (pcmBytes: ByteArray) -> Unit,
         onLevel: (Float) -> Unit,
         onError: (String) -> Unit
     ): Boolean {
         if (running.get()) return true
+        noiseFilter.reset()
 
         val minBuf = AudioRecord.getMinBufferSize(
             SAMPLE_RATE,
@@ -71,7 +76,7 @@ class MicRecorder {
                     }
                     continue
                 }
-                val level = computeRmsLevel(buffer, read)
+                val level = noiseFilter.processInPlace(buffer, read, noiseFilterModeProvider())
                 onLevel(level)
 
                 // Mute sending for the first 180 ms so the connect chime does not echo.
@@ -96,6 +101,8 @@ class MicRecorder {
         aec = null
         runCatching { ns?.release() }
         ns = null
+        runCatching { agc?.release() }
+        agc = null
         runCatching { audioRecord?.release() }
         audioRecord = null
     }
@@ -141,6 +148,11 @@ class MicRecorder {
                 ns = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
             }
         }
+        if (AutomaticGainControl.isAvailable()) {
+            runCatching {
+                agc = AutomaticGainControl.create(sessionId)?.apply { enabled = true }
+            }
+        }
     }
 
     private fun readFullChunk(record: AudioRecord, buffer: ByteArray): Int {
@@ -151,23 +163,6 @@ class MicRecorder {
             offset += n
         }
         return offset
-    }
-
-    private fun computeRmsLevel(pcm: ByteArray, length: Int): Float {
-        val samples = length / 2
-        if (samples <= 0) return 0f
-        var sumSq = 0.0
-        var i = 0
-        while (i + 1 < length) {
-            val lo = pcm[i].toInt() and 0xFF
-            val hi = pcm[i + 1].toInt()
-            val sample = (hi shl 8) or lo
-            val norm = sample / 32768.0
-            sumSq += norm * norm
-            i += 2
-        }
-        val rms = sqrt(sumSq / samples).toFloat()
-        return (rms * 3.8f).coerceIn(0f, 1f)
     }
 
     companion object {
