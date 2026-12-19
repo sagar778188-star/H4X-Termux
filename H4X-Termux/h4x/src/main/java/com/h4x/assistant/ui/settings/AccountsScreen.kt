@@ -38,8 +38,10 @@ import com.h4x.assistant.agent.AgentProviders
 import com.h4x.assistant.auth.AccountStore
 import com.h4x.assistant.auth.GoogleAuth
 import com.h4x.assistant.data.H4XPreferences
+import com.h4x.assistant.tools.TermuxBridge
 import com.h4x.assistant.ui.theme.H4XTypography
 import com.h4x.assistant.ui.theme.LocalH4XPalette
+import java.io.File
 
 /**
  * Accounts & agents: sign in with Google (opens the browser, then returns here),
@@ -85,6 +87,32 @@ fun AccountsScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             SectionLabel("google accounts")
+
+            val cliOauthFile = File("/data/data/com.termux/files/home/.gemini/oauth_creds.json")
+            val cliConnected = cliOauthFile.exists()
+            ActionRow(
+                label = "gemini cli google login (no client id)",
+                value = if (cliConnected) "connected · re-auth" else "sign in"
+            ) {
+                val bridge = TermuxBridge(context.applicationContext)
+                if (!bridge.diagnoseStatus().bootstrapReady) {
+                    status = "open Termux icon once first so setup completes"
+                } else {
+                    status = "opening Termux for official Google browser login..."
+                    Thread {
+                        bridge.runCommand(
+                            command = "command -v gemini >/dev/null 2>&1 || { pkg install -y nodejs-lts && npm install -g @google/gemini-cli; }; gemini",
+                            background = false
+                        )
+                    }.start()
+                }
+            }
+
+            Text(
+                text = "note: direct antigravity/antigem login belongs privately to the antigem app; for zero-key google login in H4X, use gemini cli above or your own oauth client below.",
+                style = H4XTypography.statusMono,
+                color = palette.secondary
+            )
 
             if (accounts.isEmpty()) {
                 Text(

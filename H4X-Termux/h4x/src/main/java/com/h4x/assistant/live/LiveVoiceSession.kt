@@ -9,6 +9,7 @@ import com.h4x.assistant.audio.MicRecorder
 import com.h4x.assistant.audio.OwnerVoiceGuard
 import com.h4x.assistant.audio.PcmPlayer
 import com.h4x.assistant.data.H4XPreferences
+import com.h4x.assistant.tools.FloatingCameraOverlay
 import com.h4x.assistant.tools.ToolDispatcher
 import com.h4x.assistant.ui.orb.OrbState
 import kotlinx.coroutines.CoroutineScope
@@ -507,25 +508,35 @@ class LiveVoiceSession(
 
     private fun startVisionLoopIfEnabled() {
         visionLoopJob?.cancel()
-        if (!prefs.isVisionEnabled()) return
         visionLoopJob = scope.launch {
-            while (isActive && active.get() && prefs.isVisionEnabled()) {
-                if (
-                    setupCompleted &&
-                    !toolRunning.get() &&
-                    !pcmPlayer.isPlaying() &&
-                    com.h4x.assistant.service.H4XAccessibilityService.instance != null
-                ) {
-                    val frame = toolDispatcher.captureScreenJpegForVision()
-                    if (frame != null && !toolRunning.get()) {
-                        val hash = frame.size * 31 + frame.contentHashCode()
-                        if (hash != lastVisionFrameHash) {
-                            lastVisionFrameHash = hash
-                            client?.sendImageFrame(frame)
+            var lastCameraSentMs = 0L
+            var lastScreenSentMs = 0L
+            while (isActive && active.get()) {
+                val now = SystemClock.elapsedRealtime()
+                if (setupCompleted && !toolRunning.get() && !pcmPlayer.isPlaying()) {
+                    if (FloatingCameraOverlay.isOpen() && now - lastCameraSentMs >= CAMERA_FRAME_INTERVAL_MS) {
+                        val camFrame = FloatingCameraOverlay.latestFrameJpeg()
+                        if (camFrame != null) {
+                            lastCameraSentMs = now
+                            client?.sendImageFrame(camFrame)
+                        }
+                    } else if (
+                        prefs.isVisionEnabled() &&
+                        com.h4x.assistant.service.H4XAccessibilityService.instance != null &&
+                        now - lastScreenSentMs >= VISION_FRAME_INTERVAL_MS
+                    ) {
+                        val frame = toolDispatcher.captureScreenJpegForVision()
+                        if (frame != null && !toolRunning.get()) {
+                            lastScreenSentMs = now
+                            val hash = frame.size * 31 + frame.contentHashCode()
+                            if (hash != lastVisionFrameHash) {
+                                lastVisionFrameHash = hash
+                                client?.sendImageFrame(frame)
+                            }
                         }
                     }
                 }
-                delay(VISION_FRAME_INTERVAL_MS)
+                delay(900L)
             }
         }
     }
@@ -596,6 +607,7 @@ class LiveVoiceSession(
         private const val SETUP_TIMEOUT_MS = 18_000L
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.05f
         private const val ECHO_TAIL_MS = 320L
+        private const val CAMERA_FRAME_INTERVAL_MS = 2_200L
         private const val VISION_FRAME_INTERVAL_MS = 7_500L
         private const val SESSION_REFRESH_MS = 510_000L // 8.5 min proactive refresh while idle
         private const val MAX_PENDING_AUDIO_CHUNKS = 100 // ~2s of 20ms PCM

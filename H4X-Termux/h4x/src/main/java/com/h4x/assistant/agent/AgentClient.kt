@@ -8,6 +8,8 @@ import com.h4x.assistant.auth.AccountStore
 import com.h4x.assistant.auth.GoogleAuth
 import com.h4x.assistant.data.H4XConstants
 import com.h4x.assistant.data.H4XPreferences
+import com.h4x.assistant.tools.TermuxBridge
+import java.io.File
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -122,7 +124,23 @@ class AgentClient(context: Context, private val prefs: H4XPreferences) {
             if (err == null) return
             lastError = err
         }
-        throw IllegalStateException(lastError ?: "sign in with Google or add the Gemini api key")
+        val cliCreds = File("/data/data/com.termux/files/home/.gemini/oauth_creds.json")
+        if (cliCreds.exists()) {
+            val escaped = "$SYSTEM_PROMPT\n\nTask: $task".replace("'", "'\\''")
+            val res = TermuxBridge(appContext).runCommand(
+                command = "gemini -p '$escaped'",
+                background = true,
+                silent = true
+            )
+            val out = res.get("stdout")?.asString?.trim().orEmpty()
+            if (res.get("ok")?.asBoolean == true && out.isNotEmpty()) {
+                sink(out)
+                return
+            }
+            val stderr = res.get("stderr")?.asString?.trim().orEmpty()
+            if (stderr.isNotEmpty()) lastError = stderr.take(80)
+        }
+        throw IllegalStateException(lastError ?: "sign in with Google, Gemini CLI, or add the Gemini api key")
     }
 
     private fun geminiText(data: String): String {

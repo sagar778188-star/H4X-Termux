@@ -30,6 +30,7 @@ class ToolDispatcher(
     private val directTools = DirectTools(context.applicationContext)
     private val termuxBridge = TermuxBridge(context.applicationContext, screenInspector)
     private val youTubeAnalyzer = YouTubeAnalyzer(prefs)
+    private val webResearch = WebResearchTools(prefs)
     private val memoryStore = ConversationMemoryStore.get(context.applicationContext)
     private val executor = Executors.newSingleThreadExecutor()
 
@@ -248,6 +249,65 @@ class ToolDispatcher(
                 focus = args.str("focus")
             )
             "set_voice" -> handleSetVoice(args.str("name"))
+            "set_talk_mode" -> {
+                val mode = if (args.str("mode").lowercase().contains("personal")) "personal" else "public"
+                prefs.setPersonaMode(mode)
+                onVoiceSwitched(mode)
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("mode", mode)
+                    addProperty("message", "Switched to $mode talk mode.")
+                }
+            }
+            "open_camera" -> {
+                val err = FloatingCameraOverlay.open(
+                    context = context,
+                    facing = args.str("facing", "back"),
+                    autoRecord = args.bool("record", false)
+                )
+                if (err == null) {
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("facing", FloatingCameraOverlay.currentFacingLabel())
+                        addProperty("message", "Floating camera opened (${FloatingCameraOverlay.currentFacingLabel()}). Live frames are streaming so you can see.")
+                    }
+                } else {
+                    fail(err, "Allow camera and display-over-other-apps permissions in Settings first.")
+                }
+            }
+            "switch_camera" -> {
+                if (!FloatingCameraOverlay.isOpen()) {
+                    fail("camera_closed", "Open the camera first.")
+                } else {
+                    val f = FloatingCameraOverlay.switchFacing(args.str("facing").ifBlank { null })
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("facing", f)
+                        addProperty("message", "Switched camera to $f.")
+                    }
+                }
+            }
+            "record_camera_video" -> {
+                val action = args.str("action", "start").lowercase()
+                val (okRec, msg) = FloatingCameraOverlay.setRecording(action == "start")
+                if (okRec) {
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("message", msg)
+                    }
+                } else {
+                    fail("record_failed", msg)
+                }
+            }
+            "close_camera" -> {
+                FloatingCameraOverlay.close()
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("message", "Floating camera closed.")
+                }
+            }
+            "inspect_github_repo" -> webResearch.inspectGitHubRepo(args.str("url_or_query"))
+            "search_web_docs" -> webResearch.searchWebDocs(args.str("query"))
             "open_agent" -> {
                 val err = AgentOverlay.open(
                     context = context,
@@ -425,7 +485,8 @@ class ToolDispatcher(
             "inspect_screen", "tap", "tap_at", "swipe_screen", "type_text", "scroll",
             "press_key", "open_app", "open_url", "call_contact", "answer_call", "end_call",
             "chat_send_message", "termux_run_command", "termux_type", "open_agent",
-            "save_note", "copy_agent_code", "remember_fact", "forget_fact", "recall_memory"
+            "save_note", "copy_agent_code", "remember_fact", "forget_fact", "recall_memory",
+            "open_camera", "switch_camera", "record_camera_video", "close_camera"
         )
     }
 }

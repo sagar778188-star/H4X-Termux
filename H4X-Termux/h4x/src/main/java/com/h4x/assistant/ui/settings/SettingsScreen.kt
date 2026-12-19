@@ -178,10 +178,10 @@ fun SettingsScreen(
             )
 
             SettingsActionRow(
-                label = "talk style",
-                value = if (personaMode == "partner") "bf / gf funny" else "best buddy",
+                label = "talk mode",
+                value = if (personaMode == "personal") "personal (gf / bf)" else "public (buddy)",
                 onClick = {
-                    val next = if (personaMode == "partner") "buddy" else "partner"
+                    val next = if (personaMode == "personal") "public" else "personal"
                     personaMode = next
                     onPersonaModeChanged(next)
                 }

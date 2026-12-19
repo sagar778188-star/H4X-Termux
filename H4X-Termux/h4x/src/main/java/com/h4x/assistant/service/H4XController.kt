@@ -180,6 +180,11 @@ class H4XController private constructor(context: Context) {
         activeSession?.requestVoiceReconnect()
     }
 
+    fun togglePersonaMode() {
+        val next = if (prefs.getPersonaMode() == "personal") "public" else "personal"
+        setPersonaMode(next)
+    }
+
     fun onIncomingCallRinging() {
         activeSession?.sendSystemHint(
             "[INCOMING CALL RINGING on ${prefs.getUserName()}'s phone! Tell them playfully if you are listening, and if they say pick up/utha le, call answer_call().]"
@@ -235,7 +240,9 @@ class H4XController private constructor(context: Context) {
             Regex("""^https?://\S+$""").matches(text) &&
             YouTubeAnalyzer.extractVideoId(text) != null
         ) {
-            "Analyze this YouTube video using analyze_youtube_video, summarize what it teaches concisely, and ask if I want step-by-step guidance or Termux practice: $text"
+            "Analyze this YouTube video using analyze_youtube_video, research 1-2 extra technical steps/flags via search_web_docs or inspect_github_repo if it involves any tool, summarize concisely, and guide me step-by-step: $text"
+        } else if (Regex("""^https?://(?:www\.)?github\.com/\S+$""", RegexOption.IGNORE_CASE).matches(text)) {
+            "Inspect this GitHub repository first with inspect_github_repo to read its README and dependencies, research any Termux setup tips if needed, then guide/install it cleanly in Termux: $text"
         } else {
             text
         }

@@ -63,6 +63,9 @@ class H4XPreferences(context: Context) {
     private val _floatingOverlayEnabledFlow = MutableStateFlow(isFloatingOverlayEnabled())
     val floatingOverlayEnabledFlow: StateFlow<Boolean> = _floatingOverlayEnabledFlow.asStateFlow()
 
+    private val _personaModeFlow = MutableStateFlow(getPersonaMode())
+    val personaModeFlow: StateFlow<String> = _personaModeFlow.asStateFlow()
+
     fun getApiKey(): String? = runCatching {
         securePrefs.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
     }.getOrElse {
@@ -269,11 +272,21 @@ class H4XPreferences(context: Context) {
         prefs.edit().putString("voice_lock_sens", next).apply()
     }
 
-    fun getPersonaMode(): String = prefs.getString("persona_mode", "partner") ?: "partner"
+    fun getPersonaMode(): String {
+        val raw = prefs.getString("persona_mode", "public") ?: "public"
+        return when (raw) {
+            "personal", "partner" -> "personal"
+            else -> "public"
+        }
+    }
 
     fun setPersonaMode(mode: String) {
-        val next = if (mode in setOf("partner", "buddy")) mode else "partner"
+        val next = when (mode.lowercase()) {
+            "personal", "partner" -> "personal"
+            else -> "public"
+        }
         prefs.edit().putString("persona_mode", next).apply()
+        _personaModeFlow.value = next
     }
 
     fun isAutoAnswerCallsEnabled(): Boolean = prefs.getBoolean("auto_answer_calls", false)

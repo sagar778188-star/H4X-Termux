@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
             val selectedVoice by controller.prefs.voiceFlow.collectAsState()
             val wakeWordEnabled by controller.prefs.wakeWordEnabledFlow.collectAsState()
             val floatingOverlayEnabled by controller.prefs.floatingOverlayEnabledFlow.collectAsState()
+            val talkMode by controller.prefs.personaModeFlow.collectAsState()
             val isDark by controller.prefs.isDarkThemeFlow.collectAsState()
             val inSession by controller.inLiveSession.collectAsState()
             val micMuted by controller.micMuted.collectAsState()
@@ -155,6 +156,7 @@ class MainActivity : ComponentActivity() {
                                 echoGuardEnabled = echoGuardEnabled,
                                 visionEnabled = visionEnabled,
                                 voiceGenderLabel = H4XConstants.voiceGenderLabel(selectedVoice),
+                                talkMode = talkMode,
                                 chatEntries = chatEntries,
                                 transientError = transientError,
                                 speakerVerdict = speakerVerdict,
@@ -167,6 +169,7 @@ class MainActivity : ComponentActivity() {
                                     val currentlyFemale = H4XConstants.isFemaleVoice(selectedVoice)
                                     controller.setVoiceGender(!currentlyFemale)
                                 },
+                                onToggleTalkMode = { controller.togglePersonaMode() },
                                 onSendTextOrLink = { text -> controller.submitUserTextOrLink(text) },
                                 onClearChat = { controller.clearChatHistory() },
                                 onOpenSettings = { route = Route.SETTINGS }

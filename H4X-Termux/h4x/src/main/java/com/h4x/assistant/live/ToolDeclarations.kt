@@ -278,6 +278,78 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "set_talk_mode",
+                    "Switch H4X talk mode between 'public' (funny buddy, safe around others) and 'personal' (playful GF/BF vibe).",
+                    props = mapOf(
+                        "mode" to prop("string", "Talk mode", listOf("public", "personal"))
+                    ),
+                    required = listOf("mode")
+                )
+            )
+
+            add(
+                decl(
+                    "open_camera",
+                    "Open the draggable floating live camera window so H4X can see front or back camera video and optionally record.",
+                    props = mapOf(
+                        "facing" to prop("string", "Camera lens", listOf("back", "front")),
+                        "record" to prop("boolean", "Start recording MP4 video right away (default false)")
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "switch_camera",
+                    "Flip the open floating camera between front and back lens.",
+                    props = mapOf(
+                        "facing" to prop("string", "Target camera", listOf("front", "back"))
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "record_camera_video",
+                    "Start or stop MP4 video recording on the open floating camera.",
+                    props = mapOf(
+                        "action" to prop("string", "start or stop", listOf("start", "stop"))
+                    ),
+                    required = listOf("action")
+                )
+            )
+
+            add(
+                decl(
+                    "close_camera",
+                    "Close the floating camera preview overlay."
+                )
+            )
+
+            add(
+                decl(
+                    "inspect_github_repo",
+                    "Fetch GitHub repository metadata, root file list, dependencies, clone URL, and README.md BEFORE cloning or running in Termux.",
+                    props = mapOf(
+                        "url_or_query" to prop("string", "GitHub URL (https://github.com/owner/repo) or tool name to search")
+                    ),
+                    required = listOf("url_or_query")
+                )
+            )
+
+            add(
+                decl(
+                    "search_web_docs",
+                    "Search live web documentation, Termux install steps, CLI flags, or fixes for errors.",
+                    props = mapOf(
+                        "query" to prop("string", "Technical search query or error message")
+                    ),
+                    required = listOf("query")
+                )
+            )
+
+            add(
+                decl(
                     "termux_run_command",
                     "Run a shell command directly in Termux and get stdout, stderr, and exit code immediately.",
                     props = mapOf(
