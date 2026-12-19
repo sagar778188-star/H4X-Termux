@@ -250,6 +250,12 @@ class H4XPreferences(context: Context) {
         prefs.edit().putBoolean("a11y_keep_alive", enabled).apply()
     }
 
+    fun wasAccessibilityEverConnected(): Boolean = prefs.getBoolean("a11y_ever_connected", false)
+
+    fun markAccessibilityConnected() {
+        prefs.edit().putBoolean("a11y_ever_connected", true).apply()
+    }
+
     // ---- Audio noise filter, owner voice lock, persona, call settings ----
     fun getNoiseFilterMode(): String = prefs.getString("noise_filter_mode", "clean") ?: "clean"
 

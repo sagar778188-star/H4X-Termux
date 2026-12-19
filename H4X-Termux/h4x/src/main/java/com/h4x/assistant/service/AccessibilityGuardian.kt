@@ -14,21 +14,24 @@ import com.h4x.assistant.R
 import com.h4x.assistant.data.H4XPreferences
 
 /**
- * Keeps phone control (accessibility) switched on.
+ * Keeps phone control (accessibility) switched on without spamming the user:
  *
- * 1. If WRITE_SECURE_SETTINGS was granted once through adb, the app turns its own service
- *    back on silently whenever Android or the phone's battery manager switches it off.
- *      adb shell pm grant <package> android.permission.WRITE_SECURE_SETTINGS
- * 2. Without that permission it posts a one-tap notification that opens the Accessibility page.
+ * 1. If WRITE_SECURE_SETTINGS was granted via adb, silently toggles & rebinds H4XAccessibilityService
+ *    whenever Android / Realme switches it off or leaves it unbound after an APK update.
+ * 2. Otherwise, ONLY if Accessibility was previously enabled and unexpectedly dropped, posts a
+ *    single silent notification with both an Accessibility Settings tap and a "Mute alerts" button.
  */
 object AccessibilityGuardian {
 
-    private const val CHANNEL_ID = "h4x_alerts"
+    private const val CHANNEL_ID = "h4x_alerts_quiet"
     private const val NOTIF_ID = 4107
-    private const val NOTIFY_GAP_MS = 10 * 60 * 1000L
+    private const val NOTIFY_GAP_MS = 6L * 60L * 60L * 1000L // max once per 6h per drop
 
     @Volatile
     private var lastNoticeMs = 0L
+
+    @Volatile
+    private var notifiedCurrentDrop = false
 
     @Volatile
     private var wasEverConnected = false
@@ -46,41 +49,44 @@ object AccessibilityGuardian {
 
     fun onConnected(context: Context) {
         wasEverConnected = true
+        notifiedCurrentDrop = false
+        H4XPreferences(context.applicationContext).markAccessibilityConnected()
         clearNotice(context)
     }
 
     fun onDisconnected(context: Context) {
-        // Give Android a moment (e.g. app update) before reacting.
         Thread {
             runCatching { Thread.sleep(1500L) }
             ensureEnabled(context)
         }.start()
     }
 
-    /** Safe to call from any background thread, as often as you like. */
+    /** Safe to call from any background thread. */
     @Synchronized
     fun ensureEnabled(context: Context): Boolean {
         val app = context.applicationContext
         if (H4XAccessibilityService.instance != null) {
+            notifiedCurrentDrop = false
             clearNotice(app)
             return true
         }
         val prefs = H4XPreferences(app)
-        // Only fight to keep it on if the user ever turned it on and wants it kept on.
+        val listedInSettings = enabledList(app).any { it.equals(component(app), true) }
+
+        // Only guard/alert if keep-alive is ON and the user actually turned Accessibility on before.
         val wanted = prefs.isAccessibilityKeepAlive() &&
-            (wasEverConnected || prefs.hasShownAccessibilityPrompt() || enabledList(app).any {
-                it.equals(component(app), true)
-            })
-        if (!wanted) return false
+            (wasEverConnected || prefs.wasAccessibilityEverConnected() || listedInSettings)
+        if (!wanted) {
+            clearNotice(app)
+            return false
+        }
 
         if (hasSecurePermission(app)) {
-            return runCatching {
+            val rebound = runCatching {
                 val comp = component(app)
                 val cr = app.contentResolver
                 val current = enabledList(app)
-                val listed = current.any { it.equals(comp, true) }
-                if (listed) {
-                    // Listed but not bound: toggle it off and on so Android rebinds it.
+                if (current.any { it.equals(comp, true) }) {
                     val without = current.filterNot { it.equals(comp, true) }
                     Settings.Secure.putString(
                         cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, without.joinToString(":")
@@ -94,41 +100,61 @@ object AccessibilityGuardian {
                 Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
                 true
             }.getOrDefault(false)
+            if (rebound) return true
         }
 
-        postNotice(app)
+        postNotice(app, listedButUnbound = listedInSettings)
         return false
     }
 
-    private fun postNotice(context: Context) {
+    fun clearNotice(context: Context) {
+        runCatching {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIF_ID)
+        }
+    }
+
+    private fun postNotice(context: Context, listedButUnbound: Boolean) {
         val now = System.currentTimeMillis()
-        if (now - lastNoticeMs < NOTIFY_GAP_MS) return
+        if (notifiedCurrentDrop && (now - lastNoticeMs) < NOTIFY_GAP_MS) return
+        notifiedCurrentDrop = true
         lastNoticeMs = now
+
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL_ID) == null) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "H4X alerts", NotificationManager.IMPORTANCE_HIGH)
-            )
+            val ch = NotificationChannel(CHANNEL_ID, "H4X Phone Control Alerts", NotificationManager.IMPORTANCE_LOW).apply {
+                setSound(null, null)
+                setShowBadge(false)
+            }
+            nm.createNotificationChannel(ch)
         }
         val open = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val pending = PendingIntent.getActivity(
             context, 41, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val muteIntent = Intent(context, H4XForegroundService::class.java).apply {
+            action = H4XForegroundService.ACTION_MUTE_A11Y_ALERTS
+        }
+        val mutePending = PendingIntent.getService(
+            context, 42, muteIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val bodyText = if (listedButUnbound) {
+            "Tap to toggle H4X off and back on in Accessibility (Realme suspended it)"
+        } else {
+            "Tap to turn it back on, or tap Mute alerts"
+        }
+
         val n = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_h4x_notif)
             .setContentTitle("H4X phone control is off")
-            .setContentText("Tap to turn it back on")
+            .setContentText(bodyText)
             .setContentIntent(pending)
+            .addAction(0, "Mute alerts", mutePending)
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
         runCatching { nm.notify(NOTIF_ID, n) }
-    }
-
-    private fun clearNotice(context: Context) {
-        runCatching {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.cancel(NOTIF_ID)
-        }
     }
 }

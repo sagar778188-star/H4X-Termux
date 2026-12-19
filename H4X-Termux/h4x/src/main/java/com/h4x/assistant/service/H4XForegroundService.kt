@@ -96,6 +96,11 @@ class H4XForegroundService : Service() {
                 updateNotification(taskRunning = running)
                 return START_STICKY
             }
+            ACTION_MUTE_A11Y_ALERTS -> {
+                com.h4x.assistant.data.H4XPreferences(applicationContext).setAccessibilityKeepAlive(false)
+                AccessibilityGuardian.clearNotice(applicationContext)
+                return START_STICKY
+            }
         }
 
         val notification = buildNotification(taskRunning = false)
@@ -208,6 +213,7 @@ class H4XForegroundService : Service() {
         private const val NOTIFICATION_ID = 1001
         private const val ACTION_STOP_TASK = "com.h4x.assistant.ACTION_STOP_TASK"
         private const val ACTION_UPDATE_TASK = "com.h4x.assistant.ACTION_UPDATE_TASK"
+        const val ACTION_MUTE_A11Y_ALERTS = "com.h4x.assistant.ACTION_MUTE_A11Y_ALERTS"
         private const val EXTRA_TASK_RUNNING = "task_running"
         private const val WATCHDOG_MS = 30_000L
 

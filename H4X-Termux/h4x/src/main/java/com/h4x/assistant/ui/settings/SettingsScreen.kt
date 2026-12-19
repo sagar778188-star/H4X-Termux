@@ -73,7 +73,10 @@ fun SettingsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val termuxBridge = remember { TermuxBridge(context.applicationContext) }
 
-    var accessibilityOn by remember {
+    var accessibilityBound by remember {
+        mutableStateOf(H4XAccessibilityService.instance != null)
+    }
+    var accessibilityListed by remember {
         mutableStateOf(H4XAccessibilityService.isEnabled(context))
     }
     var termuxStatus by remember {
@@ -96,7 +99,8 @@ fun SettingsScreen(
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                accessibilityOn = H4XAccessibilityService.isEnabled(context)
+                accessibilityBound = H4XAccessibilityService.instance != null
+                accessibilityListed = H4XAccessibilityService.isEnabled(context)
                 termuxStatus = termuxBridge.diagnoseStatus()
                 overlayGranted = android.provider.Settings.canDrawOverlays(context)
             }
@@ -260,7 +264,11 @@ fun SettingsScreen(
 
             SettingsActionRow(
                 label = "phone control",
-                value = if (accessibilityOn) "on" else "off",
+                value = when {
+                    accessibilityBound -> "on"
+                    accessibilityListed -> "re-toggle"
+                    else -> "off"
+                },
                 onClick = onOpenPhoneControlExplainer
             )
 
