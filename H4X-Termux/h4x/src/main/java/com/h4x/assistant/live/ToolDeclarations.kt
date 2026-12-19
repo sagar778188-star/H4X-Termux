@@ -265,6 +265,43 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "open_agent",
+                    "Open the floating coding Agent window and let it write code for the request. Use when the user asks to write code, a script, an app or a program. The code streams into the floating window where the user can copy it.",
+                    props = mapOf(
+                        "task" to prop("string", "Full description of the code to write, including language and requirements"),
+                        "agent" to prop("string", "Optional: gemini, codex, claude or antigravity. Leave empty for the default agent")
+                    ),
+                    required = listOf("task")
+                )
+            )
+
+            add(
+                decl(
+                    "save_note",
+                    "Save code or text into the user's Notes. With no content it saves the code the Agent window just wrote.",
+                    props = mapOf(
+                        "title" to prop("string", "Short note title"),
+                        "content" to prop("string", "Optional text to save; omit to save the last agent code")
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "copy_agent_code",
+                    "Copy the code from the Agent window to the clipboard."
+                )
+            )
+
+            add(
+                decl(
+                    "close_agent",
+                    "Close the floating Agent window."
+                )
+            )
+
+            add(
+                decl(
                     "task_done",
                     "Mark the multi-step phone task complete and reset the step budget.",
                     props = mapOf("summary" to prop("string", "Short plain-English summary")),

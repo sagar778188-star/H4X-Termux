@@ -17,3 +17,14 @@ Zaroorat: Android SDK (compileSdk 36), NDK 29.0.14206865, internet (build ke waq
 - Licence: Termux GPLv3 hai, isliye poora project GPLv3 hai.
 
 Changes: h4x/ module (H4X ka code), TermuxBridge ab in-app Termux pehchanta hai, resources h4x_ prefix se rename.
+
+## v0.126.0 changes
+- Voice session no longer stops by itself: idle timeout removed, unlimited-style auto reconnect (12 tries in a row), Gemini session resumption keeps the conversation, and the old-socket-closes-new-session bug is fixed. A 30 s watchdog in the foreground service restarts wake-word listening.
+- Wake word "H for X" (plus "hey/ok h for x") added.
+- Phone control (Accessibility) made lighter and self-healing. One-time adb command lets the app switch it back on by itself:
+  `adb shell pm grant com.termux android.permission.WRITE_SECURE_SETTINGS`
+  Without it, a notification opens the Accessibility page in one tap. Toggle: Settings > keep phone control on.
+- Coding Agent: say "write code ..." and the floating Agent window opens, streams the code, and has copy / save note buttons. Voice: "copy this", "save it in my note", "close the agent".
+- Notes screen (Settings > notes) for everything saved.
+- Accounts & agents (Settings > accounts & agents): Sign in with Google (browser opens, you pick the account, it returns to H4X), several accounts with switch / sign out, and a coding-agent picker (gemini / codex-openai / claude). Gemini uses the active Google account, falling back to the API key.
+- Google sign-in needs your own OAuth client: Google Cloud Console > Credentials > OAuth client ID > type "Desktop app". Paste its id and secret in Accounts.

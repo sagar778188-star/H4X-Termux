@@ -8,8 +8,12 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.database.ContentObserver
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
+import android.provider.Settings
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.h4x.assistant.MainActivity
@@ -21,6 +25,53 @@ import com.h4x.assistant.R
 class H4XForegroundService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var watchdogThread: HandlerThread? = null
+    private var watchdogHandler: Handler? = null
+    private var a11yObserver: ContentObserver? = null
+
+    private val watchdogTick = object : Runnable {
+        override fun run() {
+            // Every 30 s: make sure the wake word is listening again and phone control is still on.
+            runCatching { H4XController.getInstance(applicationContext).ensureWakeListeningIfStandby() }
+            runCatching { AccessibilityGuardian.ensureEnabled(applicationContext) }
+            watchdogHandler?.postDelayed(this, WATCHDOG_MS)
+        }
+    }
+
+    private fun startWatchdog() {
+        if (watchdogThread != null) return
+        val t = HandlerThread("H4XWatchdog").apply { start() }
+        watchdogThread = t
+        val h = Handler(t.looper)
+        watchdogHandler = h
+        h.postDelayed(watchdogTick, WATCHDOG_MS)
+
+        val observer = object : ContentObserver(h) {
+            override fun onChange(selfChange: Boolean) {
+                // Accessibility list changed: re-check shortly (lets Android finish its own change first).
+                h.postDelayed({
+                    runCatching { AccessibilityGuardian.ensureEnabled(applicationContext) }
+                }, 800L)
+            }
+        }
+        a11yObserver = observer
+        runCatching {
+            contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+                false,
+                observer
+            )
+        }
+    }
+
+    private fun stopWatchdog() {
+        a11yObserver?.let { o -> runCatching { contentResolver.unregisterContentObserver(o) } }
+        a11yObserver = null
+        watchdogHandler?.removeCallbacksAndMessages(null)
+        watchdogHandler = null
+        watchdogThread?.quitSafely()
+        watchdogThread = null
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -69,6 +120,7 @@ class H4XForegroundService : Service() {
             return START_NOT_STICKY
         }
 
+        startWatchdog()
         val controller = H4XController.getInstance(this)
         controller.ensureWakeListeningIfStandby()
         H4XFloatingOverlayService.sync(this, controller.prefs.isFloatingOverlayEnabled())
@@ -77,6 +129,7 @@ class H4XForegroundService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        stopWatchdog()
         runCatching {
             if (wakeLock?.isHeld == true) {
                 wakeLock?.release()
@@ -150,6 +203,7 @@ class H4XForegroundService : Service() {
         private const val ACTION_STOP_TASK = "com.h4x.assistant.ACTION_STOP_TASK"
         private const val ACTION_UPDATE_TASK = "com.h4x.assistant.ACTION_UPDATE_TASK"
         private const val EXTRA_TASK_RUNNING = "task_running"
+        private const val WATCHDOG_MS = 30_000L
 
         fun updateNotificationState(context: Context, taskRunning: Boolean) {
             val intent = Intent(context, H4XForegroundService::class.java).apply {

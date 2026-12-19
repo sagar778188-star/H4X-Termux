@@ -84,6 +84,8 @@ class LiveVoiceSession(
     private var pendingToolScreenshot: ByteArray? = null
     @Volatile
     private var lastTransientError: String? = null
+    @Volatile
+    private var resumeHandle: String? = null
 
     private var client: GeminiLiveClient? = null
     private var silenceWatchJob: Job? = null
@@ -261,7 +263,12 @@ class LiveVoiceSession(
             voiceName = selectedVoice,
             systemInstruction = prompt,
             includeTools = true,
+            resumptionHandle = resumeHandle,
             listener = object : GeminiLiveClient.Listener {
+                override fun onResumptionHandle(handle: String) {
+                    if (client === newClient) resumeHandle = handle
+                }
+
                 override fun onSetupComplete() {
                     setupCompleted = true
                     setupTimeoutJob?.cancel()
@@ -341,26 +348,41 @@ class LiveVoiceSession(
                 }
 
                 override fun onGoAway() {
-                    if (active.get()) reconnectQuietly()
+                    if (active.get() && client === newClient) reconnectQuietly(resume = true)
                 }
 
                 override fun onClosed(code: Int, reason: String) {
-                    if (!active.get()) return
-                    if (code != 1000 && code != 1001) {
+                    // Ignore callbacks from sockets we closed ourselves (reconnect / refresh).
+                    if (!active.get() || client !== newClient) return
+                    if (reconnectCount < MAX_RECONNECTS) {
+                        reconnectCount++
+                        scope.launch {
+                            delay(300L * reconnectCount)
+                            if (active.get() && client === newClient) reconnectQuietly(resume = true)
+                        }
+                    } else {
                         val note = if (reason.isNotBlank()) "ws $code ${reason.take(20)}" else "ws $code"
                         onError(note.lowercase())
+                        stopInternal(notify = true)
                     }
-                    stopInternal(notify = true)
                 }
 
                 override fun onFailure(errorSummary: String, isTransient: Boolean) {
-                    if (!active.get()) return
+                    if (!active.get() || client !== newClient) return
                     lastTransientError = errorSummary
-                    if (isTransient && reconnectCount < MAX_RECONNECTS) {
+                    if (!isTransient && resumeHandle != null && reconnectCount < MAX_RECONNECTS) {
+                        // Saved resume handle may be stale: retry once as a fresh session.
+                        resumeHandle = null
                         reconnectCount++
                         scope.launch {
-                            delay(400L)
-                            if (active.get()) reconnectQuietly()
+                            delay(300L)
+                            if (active.get() && client === newClient) reconnectQuietly()
+                        }
+                    } else if (isTransient && reconnectCount < MAX_RECONNECTS) {
+                        reconnectCount++
+                        scope.launch {
+                            delay(400L * reconnectCount)
+                            if (active.get() && client === newClient) reconnectQuietly(resume = true)
                         }
                     } else {
                         onError(errorSummary)
@@ -418,8 +440,9 @@ class LiveVoiceSession(
         }
     }
 
-    private fun reconnectQuietly() {
+    private fun reconnectQuietly(resume: Boolean = false) {
         val apiKey = prefs.getApiKey() ?: return
+        if (!resume) resumeHandle = null
         client?.close(1000, "reconnect")
         client = null
         if (active.get()) {
@@ -466,9 +489,9 @@ class LiveVoiceSession(
                     break
                 }
                 // Proactively refresh the WebSocket between idle turns before 10-min latency buildup
-                if (!busy && setupCompleted && currentState == OrbState.LISTENING && sessionAgeMs >= SESSION_REFRESH_MS) {
+                if (!busy && setupCompleted && currentState == OrbState.LISTENING && sessionAgeMs >= SESSION_REFRESH_MS && idleMs >= 15_000L) {
                     sessionStartedMs = now
-                    reconnectQuietly()
+                    reconnectQuietly(resume = true)
                 }
             }
         }
@@ -510,14 +533,14 @@ class LiveVoiceSession(
     }
 
     companion object {
-        private const val SILENCE_TIMEOUT_MS = 300_000L // 5 min live call idle timeout
+        private const val SILENCE_TIMEOUT_MS = Long.MAX_VALUE // never auto-stop on silence
         private const val SETUP_TIMEOUT_MS = 18_000L
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.05f
         private const val ECHO_TAIL_MS = 320L
         private const val VISION_FRAME_INTERVAL_MS = 7_500L
         private const val SESSION_REFRESH_MS = 510_000L // 8.5 min proactive refresh while idle
         private const val MAX_PENDING_AUDIO_CHUNKS = 100 // ~2s of 20ms PCM
-        private const val MAX_RECONNECTS = 2
+        private const val MAX_RECONNECTS = 12
         private val SILENCE_CHUNK = ByteArray(MicRecorder.CHUNK_BYTES)
     }
 }

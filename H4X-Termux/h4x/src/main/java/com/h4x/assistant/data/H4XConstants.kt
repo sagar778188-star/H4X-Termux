@@ -16,7 +16,11 @@ object H4XConstants {
         "hey h four x",
         "ok h four x",
         "okay h four x",
-        "h four x"
+        "h four x",
+        "hey h for x",
+        "ok h for x",
+        "okay h for x",
+        "h for x"
     )
 
     const val GEMINI_MODEL = "models/gemini-3.1-flash-live-preview"

@@ -45,17 +45,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import com.h4x.assistant.agent.AgentAuthStore
 import com.h4x.assistant.data.H4XConstants
 import com.h4x.assistant.license.LicenseGate
 import com.h4x.assistant.license.LicenseManager
 import com.h4x.assistant.service.H4XController
 import com.h4x.assistant.service.H4XFloatingOverlayService
-import com.h4x.assistant.ui.agent.AgentAuthScreen
 import com.h4x.assistant.ui.home.HomeScreen
 import com.h4x.assistant.ui.settings.AccessibilityExplainerView
 import com.h4x.assistant.ui.settings.ApiKeyEntryView
 import com.h4x.assistant.ui.settings.NameEntryView
+import com.h4x.assistant.ui.settings.AccountsScreen
+import com.h4x.assistant.ui.settings.NotesScreen
 import com.h4x.assistant.ui.settings.SettingsScreen
 import com.h4x.assistant.ui.settings.TermuxSetupView
 import com.h4x.assistant.ui.settings.VoicePickerScreen
@@ -73,11 +73,11 @@ class MainActivity : ComponentActivity() {
         VOICE_PICKER,
         ACCESSIBILITY_EXPLAINER,
         TERMUX_SETUP,
-        AGENT_AUTH
+        ACCOUNTS,
+        NOTES
     }
 
     private lateinit var controller: H4XController
-    private lateinit var agentAuthStore: AgentAuthStore
     private var showBatteryPrompt by mutableStateOf(false)
     private var showOverlayPrompt by mutableStateOf(false)
     private var showAccessibilityPrompt by mutableStateOf(false)
@@ -94,7 +94,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         controller = H4XController.getInstance(applicationContext)
-        agentAuthStore = AgentAuthStore(applicationContext)
         runCatching { LicenseManager.start(applicationContext) }
         handleIncomingShareIntent(intent)
 
@@ -118,15 +117,13 @@ class MainActivity : ComponentActivity() {
             val micMuted by controller.micMuted.collectAsState()
             val chatEntries by controller.chatEntries.collectAsState()
             val transientError by controller.transientError.collectAsState()
-            val agentAuthState by agentAuthStore.state.collectAsState()
 
             var route by remember { mutableStateOf(Route.HOME) }
-            var authReturnRoute by remember { mutableStateOf(Route.SETTINGS) }
 
             BackHandler(enabled = route != Route.HOME) {
                 route = when (route) {
-                    Route.AGENT_AUTH -> authReturnRoute
-                    Route.API_KEY, Route.NAME_ENTRY, Route.VOICE_PICKER, Route.ACCESSIBILITY_EXPLAINER, Route.TERMUX_SETUP -> Route.SETTINGS
+                    Route.API_KEY, Route.NAME_ENTRY, Route.VOICE_PICKER, Route.ACCESSIBILITY_EXPLAINER, Route.TERMUX_SETUP, Route.ACCOUNTS -> Route.SETTINGS
+                    Route.NOTES -> Route.ACCOUNTS
                     Route.SETTINGS -> Route.HOME
                     Route.HOME -> Route.HOME
                 }
@@ -166,17 +163,11 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onSendTextOrLink = { text -> controller.submitUserTextOrLink(text) },
                                 onClearChat = { controller.clearChatHistory() },
-                                onOpenSettings = { route = Route.SETTINGS },
-                                agentAuthStore = agentAuthStore,
-                                onOpenAgentAuth = {
-                                    authReturnRoute = Route.HOME
-                                    route = Route.AGENT_AUTH
-                                }
+                                onOpenSettings = { route = Route.SETTINGS }
                             )
 
                             Route.SETTINGS -> SettingsScreen(
                                 maskedApiKey = maskedKey,
-                                agentProviderSummary = agentAuthState.activeProvider.displayName.lowercase(),
                                 userName = userName,
                                 selectedVoice = selectedVoice,
                                 wakeWordEnabled = wakeWordEnabled,
@@ -184,10 +175,6 @@ class MainActivity : ComponentActivity() {
                                 isDarkTheme = isDarkTheme,
                                 onBack = { route = Route.HOME },
                                 onOpenApiKey = { route = Route.API_KEY },
-                                onOpenAgentAuth = {
-                                    authReturnRoute = Route.SETTINGS
-                                    route = Route.AGENT_AUTH
-                                },
                                 onOpenNameEntry = { route = Route.NAME_ENTRY },
                                 onOpenVoicePicker = { route = Route.VOICE_PICKER },
                                 onSelectVoiceGender = { female -> controller.setVoiceGender(female) },
@@ -212,7 +199,9 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onOpenTermuxSetup = {
                                     route = Route.TERMUX_SETUP
-                                }
+                                },
+                                onOpenAccounts = { route = Route.ACCOUNTS },
+                                onOpenNotes = { route = Route.NOTES }
                             )
 
                             Route.API_KEY -> ApiKeyEntryView(
@@ -251,9 +240,13 @@ class MainActivity : ComponentActivity() {
                                 onBack = { route = Route.SETTINGS }
                             )
 
-                            Route.AGENT_AUTH -> AgentAuthScreen(
-                                authStore = agentAuthStore,
-                                onBack = { route = authReturnRoute }
+                            Route.ACCOUNTS -> AccountsScreen(
+                                onBack = { route = Route.SETTINGS },
+                                onOpenNotes = { route = Route.NOTES }
+                            )
+
+                            Route.NOTES -> NotesScreen(
+                                onBack = { route = Route.ACCOUNTS }
                             )
                         }
                     }
@@ -318,7 +311,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         LicenseManager.touch()
-        agentAuthStore.refresh()
         controller.syncWakeWordServiceState()
         H4XFloatingOverlayService.sync(this, controller.prefs.isFloatingOverlayEnabled())
     }

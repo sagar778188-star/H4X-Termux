@@ -42,7 +42,6 @@ import com.h4x.assistant.ui.theme.LocalH4XPalette
 @Composable
 fun SettingsScreen(
     maskedApiKey: String,
-    agentProviderSummary: String,
     userName: String,
     selectedVoice: String,
     wakeWordEnabled: Boolean,
@@ -50,7 +49,6 @@ fun SettingsScreen(
     isDarkTheme: Boolean,
     onBack: () -> Unit,
     onOpenApiKey: () -> Unit,
-    onOpenAgentAuth: () -> Unit,
     onOpenNameEntry: () -> Unit,
     onOpenVoicePicker: () -> Unit,
     onSelectVoiceGender: (Boolean) -> Unit,
@@ -58,7 +56,9 @@ fun SettingsScreen(
     onToggleFloatingOverlay: (Boolean) -> Unit,
     onToggleTheme: (Boolean) -> Unit,
     onOpenPhoneControlExplainer: () -> Unit,
-    onOpenTermuxSetup: () -> Unit
+    onOpenTermuxSetup: () -> Unit,
+    onOpenAccounts: () -> Unit = {},
+    onOpenNotes: () -> Unit = {}
 ) {
     val palette = LocalH4XPalette.current
     val context = LocalContext.current
@@ -71,6 +71,8 @@ fun SettingsScreen(
     var termuxStatus by remember {
         mutableStateOf(termuxBridge.diagnoseStatus())
     }
+    val keepPrefs = remember { com.h4x.assistant.data.H4XPreferences(context.applicationContext) }
+    var keepAlive by remember { mutableStateOf(keepPrefs.isAccessibilityKeepAlive()) }
     var overlayGranted by remember {
         mutableStateOf(android.provider.Settings.canDrawOverlays(context))
     }
@@ -108,12 +110,6 @@ fun SettingsScreen(
                 label = "api key",
                 value = maskedApiKey,
                 onClick = onOpenApiKey
-            )
-
-            SettingsActionRow(
-                label = "ai account & login",
-                value = agentProviderSummary,
-                onClick = onOpenAgentAuth
             )
 
             SettingsActionRow(
@@ -209,6 +205,27 @@ fun SettingsScreen(
                 label = "phone control",
                 value = if (accessibilityOn) "on" else "off",
                 onClick = onOpenPhoneControlExplainer
+            )
+
+            SettingsActionRow(
+                label = "keep phone control on",
+                value = if (keepAlive) "on" else "off",
+                onClick = {
+                    keepAlive = !keepAlive
+                    keepPrefs.setAccessibilityKeepAlive(keepAlive)
+                }
+            )
+
+            SettingsActionRow(
+                label = "accounts & agents",
+                value = "open",
+                onClick = onOpenAccounts
+            )
+
+            SettingsActionRow(
+                label = "notes",
+                value = "open",
+                onClick = onOpenNotes
             )
 
             val termuxSummary = when {

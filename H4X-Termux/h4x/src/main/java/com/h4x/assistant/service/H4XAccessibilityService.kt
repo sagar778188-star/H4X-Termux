@@ -3,6 +3,7 @@ package com.h4x.assistant.service
 import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.HandlerThread
 import android.provider.Settings
@@ -10,6 +11,8 @@ import android.view.accessibility.AccessibilityEvent
 
 /**
  * Accessibility service backing ScreenInspector and screen-control tools on a dedicated HandlerThread.
+ * Kept deliberately light (few event types, no work in callbacks) so the system never kills it,
+ * and guarded by [AccessibilityGuardian] which re-enables it if it still gets switched off.
  */
 class H4XAccessibilityService : AccessibilityService() {
 
@@ -18,10 +21,13 @@ class H4XAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        // A reconnect must not leak the previous worker thread.
+        handlerThread?.quitSafely()
         val thread = HandlerThread("H4XAccessibilityThread").apply { start() }
         handlerThread = thread
         serviceHandler = Handler(thread.looper)
         instance = this
+        runCatching { AccessibilityGuardian.onConnected(applicationContext) }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -30,6 +36,14 @@ class H4XAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         // Nothing ongoing to interrupt.
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        if (instance === this) {
+            instance = null
+        }
+        runCatching { AccessibilityGuardian.onDisconnected(applicationContext) }
+        return super.onUnbind(intent)
     }
 
     override fun onDestroy() {

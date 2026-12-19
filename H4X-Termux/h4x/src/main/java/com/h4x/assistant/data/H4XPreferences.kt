@@ -199,6 +199,46 @@ class H4XPreferences(context: Context) {
         prefs.edit().putBoolean(KEY_ACCESSIBILITY_PROMPT_SHOWN, true).apply()
     }
 
+    // ---- Generic secure storage (accounts, agent keys) ----
+    fun secureGet(key: String): String? = runCatching {
+        securePrefs.getString(key, null)?.ifBlank { null }
+    }.getOrNull()
+
+    fun securePut(key: String, value: String?) {
+        runCatching {
+            securePrefs.edit().apply {
+                if (value.isNullOrEmpty()) remove(key) else putString(key, value)
+            }.apply()
+        }
+    }
+
+    // ---- Coding agent settings ----
+    fun getAgentProvider(): String = prefs.getString("agent_provider", "gemini") ?: "gemini"
+
+    fun setAgentProvider(provider: String) {
+        prefs.edit().putString("agent_provider", provider).apply()
+    }
+
+    fun getAgentModel(provider: String): String? =
+        prefs.getString("agent_model_$provider", null)?.trim()?.ifBlank { null }
+
+    fun setAgentModel(provider: String, model: String) {
+        prefs.edit().putString("agent_model_$provider", model.trim()).apply()
+    }
+
+    fun getAgentKey(provider: String): String? = secureGet("agent_key_$provider")?.trim()?.ifBlank { null }
+
+    fun setAgentKey(provider: String, key: String) {
+        securePut("agent_key_$provider", key.trim())
+    }
+
+    // ---- Keep phone control (accessibility) alive ----
+    fun isAccessibilityKeepAlive(): Boolean = prefs.getBoolean("a11y_keep_alive", true)
+
+    fun setAccessibilityKeepAlive(enabled: Boolean) {
+        prefs.edit().putBoolean("a11y_keep_alive", enabled).apply()
+    }
+
     private fun refreshKeyFlows() {
         _maskedApiKeyFlow.value = computeMaskedKey()
         _hasApiKeyFlow.value = !getApiKey().isNullOrBlank()

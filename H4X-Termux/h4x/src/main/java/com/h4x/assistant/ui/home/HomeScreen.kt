@@ -71,13 +71,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.h4x.assistant.agent.AgentAuthStore
 import com.h4x.assistant.service.H4XController
 import com.h4x.assistant.tools.TermuxBridge
 import com.h4x.assistant.tools.TermuxLiveBridge
 import com.h4x.assistant.tools.TermuxLiveBridge.LiveLineKind
 import com.h4x.assistant.tools.TermuxLiveBridge.LiveTerminalLine
-import com.h4x.assistant.ui.agent.AgentChatbotSheet
 import com.h4x.assistant.ui.orb.H4XOrb
 import com.h4x.assistant.ui.orb.OrbState
 import com.h4x.assistant.ui.theme.H4XTypography
@@ -114,9 +112,7 @@ fun HomeScreen(
     onToggleVoiceGender: () -> Unit,
     onSendTextOrLink: (String) -> Unit,
     onClearChat: () -> Unit,
-    onOpenSettings: () -> Unit,
-    agentAuthStore: AgentAuthStore,
-    onOpenAgentAuth: () -> Unit
+    onOpenSettings: () -> Unit
 ) {
     val palette = LocalH4XPalette.current
     val clipboard = LocalClipboardManager.current
@@ -130,7 +126,6 @@ fun HomeScreen(
     var pulseEnabled by remember { mutableStateOf(true) }
     var transcriptExpanded by remember { mutableStateOf(false) }
     var glassTerminalOpen by remember { mutableStateOf(false) }
-    var agentChatbotOpen by remember { mutableStateOf(false) }
     var inputDraft by remember { mutableStateOf("") }
 
     var glassField by remember { mutableStateOf(TextFieldValue("")) }
@@ -150,15 +145,13 @@ fun HomeScreen(
     val cmdHistory = remember { mutableStateListOf<String>() }
     var historyCursor by remember { mutableIntStateOf(-1) }
 
-        LaunchedEffect(openSeq) {
-            if (openSeq > seenOpenSeq) {
-                seenOpenSeq = openSeq
-                if (!agentChatbotOpen) {
-                    glassTerminalOpen = true
-                    transcriptExpanded = false
-                }
-            }
+    LaunchedEffect(openSeq) {
+        if (openSeq > seenOpenSeq) {
+            seenOpenSeq = openSeq
+            glassTerminalOpen = true
+            transcriptExpanded = false
         }
+    }
 
     LaunchedEffect(glassTerminalOpen) {
         if (glassTerminalOpen) {
@@ -366,49 +359,17 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val agentBg = when {
-                        agentChatbotOpen && palette.isDark -> Color(0x384ADE80)
-                        agentChatbotOpen -> Color(0x2815803D)
-                        palette.isDark -> Color(0x2238BDF8)
-                        else -> Color(0x160284C7)
-                    }
-                    val agentFg = when {
-                        agentChatbotOpen && palette.isDark -> Color(0xFF4ADE80)
-                        agentChatbotOpen -> Color(0xFF15803D)
-                        palette.isDark -> Color(0xFF7EE7FF)
-                        else -> Color(0xFF0284C7)
-                    }
-                    Text(
-                        text = if (agentChatbotOpen) "agent · on" else "agent",
-                        style = H4XTypography.statusMono.copy(letterSpacing = 1.4.sp),
-                        color = agentFg,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(99.dp))
-                            .background(agentBg)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {
-                                agentChatbotOpen = !agentChatbotOpen
-                                if (agentChatbotOpen) {
-                                    glassTerminalOpen = false
-                                    transcriptExpanded = false
-                                }
-                            }
-                            .padding(horizontal = 11.dp, vertical = 6.dp)
-                    )
-
-                    if (!glassTerminalOpen && !agentChatbotOpen && (inSession || chatEntries.isNotEmpty())) {
+                    if (!glassTerminalOpen && (inSession || chatEntries.isNotEmpty())) {
                         MonoTapLabel(
                             label = if (transcriptExpanded) "orb" else "transcript",
                             color = palette.secondary,
                             onClick = { transcriptExpanded = !transcriptExpanded }
                         )
                     }
-                    if (!glassTerminalOpen && !agentChatbotOpen && !inSession && chatEntries.isNotEmpty()) {
+                    if (!glassTerminalOpen && !inSession && chatEntries.isNotEmpty()) {
                         MonoTapLabel(
                             label = "clear",
                             color = palette.secondary,
@@ -491,10 +452,7 @@ fun HomeScreen(
                                 indication = null
                             ) {
                                 glassTerminalOpen = !glassTerminalOpen
-                                if (glassTerminalOpen) {
-                                    agentChatbotOpen = false
-                                    transcriptExpanded = false
-                                }
+                                if (glassTerminalOpen) transcriptExpanded = false
                             }
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     )
@@ -507,17 +465,7 @@ fun HomeScreen(
                 }
             }
 
-            if (agentChatbotOpen) {
-                Spacer(modifier = Modifier.height(8.dp))
-                AgentChatbotSheet(
-                    authStore = agentAuthStore,
-                    onOpenLogin = onOpenAgentAuth,
-                    onClose = { agentChatbotOpen = false },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                )
-            } else if (transcriptExpanded && !glassTerminalOpen) {
+            if (transcriptExpanded && !glassTerminalOpen) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     modifier = Modifier
@@ -935,7 +883,6 @@ fun HomeScreen(
                 }
             }
 
-            if (!agentChatbotOpen) {
             // Bottom AI ask/link bar
             Row(
                 modifier = Modifier
@@ -1000,7 +947,6 @@ fun HomeScreen(
                         }
                     )
                 }
-            }
             }
         }
     }

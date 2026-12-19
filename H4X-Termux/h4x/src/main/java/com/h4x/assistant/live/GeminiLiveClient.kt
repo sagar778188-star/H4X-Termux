@@ -40,6 +40,7 @@ class GeminiLiveClient(
         fun onOutputTranscription(text: String)
         fun onToolCalls(calls: List<FunctionCallItem>)
         fun onToolCallCancellation(ids: List<String>) {}
+        fun onResumptionHandle(handle: String) {}
         fun onGoAway()
         fun onClosed(code: Int, reason: String)
         fun onFailure(errorSummary: String, isTransient: Boolean)
@@ -53,14 +54,15 @@ class GeminiLiveClient(
         voiceName: String,
         systemInstruction: String,
         includeTools: Boolean,
-        listener: Listener
+        listener: Listener,
+        resumptionHandle: String? = null
     ) {
         val url = "${H4XConstants.GEMINI_WS_ENDPOINT}?key=$apiKey"
         val request = Request.Builder().url(url).build()
 
         webSocket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(ws: WebSocket, response: Response) {
-                val setupPayload = buildSetupPayload(voiceName, systemInstruction, includeTools)
+                val setupPayload = buildSetupPayload(voiceName, systemInstruction, includeTools, resumptionHandle)
                 ws.send(gson.toJson(setupPayload))
             }
 
@@ -184,6 +186,13 @@ class GeminiLiveClient(
             listener.onSetupComplete()
         }
 
+        if (root.has("sessionResumptionUpdate")) {
+            val upd = runCatching { root.getAsJsonObject("sessionResumptionUpdate") }.getOrNull()
+            val handle = upd?.get("newHandle")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+            val resumable = upd?.get("resumable")?.takeIf { !it.isJsonNull }?.asBoolean ?: true
+            if (handle.isNotBlank() && resumable) listener.onResumptionHandle(handle)
+        }
+
         if (root.has("goAway")) {
             listener.onGoAway()
         }
@@ -266,7 +275,8 @@ class GeminiLiveClient(
     private fun buildSetupPayload(
         voiceName: String,
         systemInstructionText: String,
-        includeTools: Boolean
+        includeTools: Boolean,
+        resumptionHandle: String? = null
     ): JsonObject {
         val prebuilt = JsonObject().apply { addProperty("voiceName", voiceName) }
         val voiceConfig = JsonObject().apply { add("prebuiltVoiceConfig", prebuilt) }
@@ -295,6 +305,9 @@ class GeminiLiveClient(
             }
             add("realtimeInputConfig", JsonObject().apply {
                 add("automaticActivityDetection", vad)
+            })
+            add("sessionResumption", JsonObject().apply {
+                if (!resumptionHandle.isNullOrBlank()) addProperty("handle", resumptionHandle)
             })
             add("inputAudioTranscription", JsonObject())
             add("outputAudioTranscription", JsonObject())

@@ -2,6 +2,7 @@ package com.h4x.assistant.tools
 
 import android.content.Context
 import com.google.gson.JsonObject
+import com.h4x.assistant.agent.AgentOverlay
 import com.h4x.assistant.data.H4XConstants
 import com.h4x.assistant.data.H4XPreferences
 import java.util.ArrayDeque
@@ -16,7 +17,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 5s timeout, cancel flag, and a 50-entry in-memory audit log (never logging typed text or keys).
  */
 class ToolDispatcher(
-    context: Context,
+    private val context: Context,
     private val prefs: H4XPreferences,
     private val onVoiceSwitched: (String) -> Unit,
     private val onToolSummary: ((tool: String, summary: String) -> Unit)? = null
@@ -198,6 +199,52 @@ class ToolDispatcher(
                 focus = args.str("focus")
             )
             "set_voice" -> handleSetVoice(args.str("name"))
+            "open_agent" -> {
+                val err = AgentOverlay.open(
+                    context = context,
+                    task = args.str("task"),
+                    providerName = args.str("agent").ifBlank { null }
+                )
+                if (err == null) {
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("message", "Agent window opened and is writing the code now. Tell the user briefly; they can copy it from the window or ask you to save it to notes.")
+                    }
+                } else if (err == "overlay_permission_needed") {
+                    fail(err, "Floating window permission is off. Ask the user to allow 'display over other apps' for H4X in settings.")
+                } else {
+                    fail(err, "Ask the user what code to write.")
+                }
+            }
+            "save_note" -> {
+                val title = AgentOverlay.saveToNotes(
+                    context = context,
+                    title = args.str("title"),
+                    content = args.str("content").ifBlank { null }
+                )
+                if (title != null) {
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("message", "Saved in notes as '$title'.")
+                    }
+                } else {
+                    fail("nothing_to_save", "There is no agent code yet. Ask the user what to save.")
+                }
+            }
+            "copy_agent_code" -> {
+                if (AgentOverlay.copyCode(context)) {
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("message", "Code copied to clipboard.")
+                    }
+                } else {
+                    fail("nothing_to_copy", "The agent has not written any code yet.")
+                }
+            }
+            "close_agent" -> {
+                AgentOverlay.close()
+                JsonObject().apply { addProperty("ok", true) }
+            }
             "task_done" -> {
                 val summary = args.str("summary")
                 resetTaskState()

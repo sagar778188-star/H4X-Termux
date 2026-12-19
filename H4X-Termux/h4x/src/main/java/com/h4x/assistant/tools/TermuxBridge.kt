@@ -73,8 +73,7 @@ class TermuxBridge(
         command: String,
         background: Boolean = true,
         workdir: String = TERMUX_HOME,
-        silent: Boolean = false,
-        timeoutMs: Long = DIRECT_TIMEOUT_MS
+        silent: Boolean = false
     ): JsonObject {
         val cmd = command.trim()
         if (cmd.isEmpty()) {
@@ -92,7 +91,7 @@ class TermuxBridge(
                 )
             }
             if (silent) {
-                return runDirectProcess(cmd, workdir, mirrorLive = false, timeoutMs = timeoutMs)
+                return runDirectProcess(cmd, workdir, mirrorLive = false)
             }
             return synchronized(LIVE_EXEC_LOCK) {
                 runLiveMirroredInApp(cmd, background, workdir)
@@ -425,12 +424,7 @@ class TermuxBridge(
         }.getOrNull()?.takeIf { it.startsWith("/") }
     }
 
-    private fun runDirectProcess(
-        cmd: String,
-        workdir: String,
-        mirrorLive: Boolean,
-        timeoutMs: Long = DIRECT_TIMEOUT_MS
-    ): JsonObject {
+    private fun runDirectProcess(cmd: String, workdir: String, mirrorLive: Boolean): JsonObject {
         val cwdPath = workdir.ifBlank { TERMUX_HOME }
         val promptDir = TermuxLiveBridge.formatDir(cwdPath)
         var streamId = -1L
@@ -503,18 +497,18 @@ class TermuxBridge(
                 }
             }.apply { isDaemon = true; start() }
 
-            val finished = proc.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+            val finished = proc.waitFor(DIRECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
             if (!finished) {
                 proc.destroyForcibly()
                 outThread.join(300)
                 errThread.join(300)
                 if (mirrorLive) {
-                    TermuxLiveBridge.appendLine(TermuxLiveBridge.LiveLineKind.STDERR, "Timed out after ${timeoutMs / 1000}s.", promptDir)
+                    TermuxLiveBridge.appendLine(TermuxLiveBridge.LiveLineKind.STDERR, "Timed out after ${DIRECT_TIMEOUT_MS / 1000}s.", promptDir)
                     TermuxLiveBridge.setBusy(false, null)
                 }
                 return fail(
                     "termux_timeout",
-                    "Command timed out after ${timeoutMs / 1000}s. Use Full Termux for long interactive sessions."
+                    "Command timed out after ${DIRECT_TIMEOUT_MS / 1000}s. Use Full Termux for long interactive sessions."
                 )
             }
 
