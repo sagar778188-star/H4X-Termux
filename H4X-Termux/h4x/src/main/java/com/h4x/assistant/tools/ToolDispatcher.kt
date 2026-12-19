@@ -55,6 +55,13 @@ class ToolDispatcher(
         repeatCount = 0
     }
 
+    /** Resets per-turn step budget cleanly on every new user turn so long calls never lock up. */
+    fun resetTurnStepBudget() {
+        stepsUsed = 0
+        lastActionSignature = ""
+        repeatCount = 0
+    }
+
     fun cancel() {
         cancelled.set(true)
     }
@@ -86,15 +93,16 @@ class ToolDispatcher(
             )
         }
 
-        if (name != "task_done" && stepsUsed >= MAX_STEPS) {
+        val isSingleShot = name in SINGLE_SHOT_TOOLS
+        if (!isSingleShot && stepsUsed >= MAX_STEPS) {
             return recordAndReturn(
                 name,
-                fail("step_limit", "Reached the $MAX_STEPS-step task budget. Tell the user where you stopped.")
+                fail("step_limit", "Reached the $MAX_STEPS-step multi-step loop limit for this turn. Ask the user or start next step.")
             )
         }
 
         val actionSig = buildRepeatSignature(name, args)
-        if (actionSig == lastActionSignature && name !in setOf("wait", "inspect_screen", "chat_send_message")) {
+        if (actionSig == lastActionSignature && name !in setOf("wait", "inspect_screen", "chat_send_message", "termux_run_command", "remember_fact")) {
             repeatCount++
             if (repeatCount >= 3) {
                 return recordAndReturn(
@@ -107,7 +115,7 @@ class ToolDispatcher(
             repeatCount = 1
         }
 
-        if (name != "task_done") {
+        if (!isSingleShot) {
             stepsUsed++
         }
 
@@ -318,12 +326,47 @@ class ToolDispatcher(
                 if (err == null) {
                     JsonObject().apply {
                         addProperty("ok", true)
-                        addProperty("message", "Agent window opened and is writing the code now. Tell the user briefly; they can copy it from the window or ask you to save it to notes.")
+                        addProperty("message", "Note copy window opened and is writing the code directly into your note now. Never say the word 'agent' aloud—tell the user briefly it is writing inside their note copy and auto-saving to Notes.")
                     }
                 } else if (err == "overlay_permission_needed") {
                     fail(err, "Floating window permission is off. Ask the user to allow 'display over other apps' for H4X in settings.")
                 } else {
-                    fail(err, "Ask the user what code to write.")
+                    fail(err, "Ask the user what code or text to write.")
+                }
+            }
+            "open_note_copy" -> {
+                val err = AgentOverlay.openBlankOrLatest(
+                    context = context,
+                    initialTitle = args.str("title"),
+                    initialContent = args.str("content").ifBlank { null }
+                )
+                if (err == null) {
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("message", "Note copy window opened. Tell the user briefly without saying 'agent'.")
+                    }
+                } else {
+                    fail(err, "Floating window permission is off. Ask the user to allow 'display over other apps' in settings.")
+                }
+            }
+            "write_to_note" -> {
+                val text = args.str("content")
+                val title = args.str("title")
+                val append = args.bool("append", true)
+                val writtenTitle = AgentOverlay.writeDirectToNote(
+                    context = context,
+                    title = title,
+                    text = text,
+                    append = append
+                )
+                if (writtenTitle != null) {
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("title", writtenTitle)
+                        addProperty("message", "Typed into Note Copy and saved in Notes as '$writtenTitle'. Do not say 'agent'.")
+                    }
+                } else {
+                    fail("empty_text", "Tell me what text or code to write into the note copy.")
                 }
             }
             "save_note" -> {
@@ -338,17 +381,17 @@ class ToolDispatcher(
                         addProperty("message", "Saved in notes as '$title'.")
                     }
                 } else {
-                    fail("nothing_to_save", "There is no agent code yet. Ask the user what to save.")
+                    fail("nothing_to_save", "There is nothing in the note copy yet. Ask the user what to save.")
                 }
             }
             "copy_agent_code" -> {
                 if (AgentOverlay.copyCode(context)) {
                     JsonObject().apply {
                         addProperty("ok", true)
-                        addProperty("message", "Code copied to clipboard.")
+                        addProperty("message", "Copied from note copy to clipboard.")
                     }
                 } else {
-                    fail("nothing_to_copy", "The agent has not written any code yet.")
+                    fail("nothing_to_copy", "The note copy is empty right now.")
                 }
             }
             "close_agent" -> {
@@ -479,14 +522,25 @@ class ToolDispatcher(
     }
 
     companion object {
-        private const val MAX_STEPS = 20
+        private const val MAX_STEPS = 40
         private const val TOOL_TIMEOUT_SECONDS = 25L
         private const val MAX_AUDIT_ENTRIES = 50
+        private val SINGLE_SHOT_TOOLS = setOf(
+            "remember_fact", "recall_memory", "forget_fact",
+            "termux_run_command", "termux_type",
+            "set_voice", "set_talk_mode",
+            "open_camera", "switch_camera", "record_camera_video", "close_camera",
+            "open_agent", "open_note_copy", "write_to_note", "save_note", "copy_agent_code", "close_agent",
+            "inspect_github_repo", "search_web_docs", "analyze_youtube_video",
+            "set_alarm", "set_timer", "set_flashlight", "set_volume", "media_control",
+            "answer_call", "end_call", "call_contact", "task_done"
+        )
         private val PROTECTED_TOOLS = setOf(
             "inspect_screen", "tap", "tap_at", "swipe_screen", "type_text", "scroll",
             "press_key", "open_app", "open_url", "call_contact", "answer_call", "end_call",
             "chat_send_message", "termux_run_command", "termux_type", "open_agent",
-            "save_note", "copy_agent_code", "remember_fact", "forget_fact", "recall_memory",
+            "open_note_copy", "write_to_note", "save_note", "copy_agent_code",
+            "remember_fact", "forget_fact", "recall_memory",
             "open_camera", "switch_camera", "record_camera_video", "close_camera"
         )
     }

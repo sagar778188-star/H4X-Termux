@@ -257,6 +257,7 @@ class LiveVoiceSession(
     fun sendUserText(text: String) {
         val cleaned = text.trim()
         if (cleaned.isEmpty() || !active.get()) return
+        toolDispatcher.resetTurnStepBudget()
         markActivity()
         if (setupCompleted && !toolRunning.get()) {
             scope.launch {
@@ -368,6 +369,7 @@ class LiveVoiceSession(
                 override fun onInterrupted() {
                     markActivity()
                     pcmPlayer.interrupt()
+                    toolDispatcher.resetTurnStepBudget()
                     onTurnBoundary()
                     if (pendingVoiceReconnect.getAndSet(false)) {
                         reconnectQuietly()
@@ -381,6 +383,7 @@ class LiveVoiceSession(
                 override fun onTurnComplete() {
                     markActivity()
                     pcmPlayer.markTurnComplete()
+                    toolDispatcher.resetTurnStepBudget()
                     onTurnBoundary()
                     if (pendingVoiceReconnect.getAndSet(false)) {
                         scope.launch {
@@ -392,6 +395,9 @@ class LiveVoiceSession(
 
                 override fun onInputTranscription(text: String) {
                     markActivity()
+                    if (!toolRunning.get() && !pcmPlayer.isPlaying()) {
+                        toolDispatcher.resetTurnStepBudget()
+                    }
                     onUserTranscript(text)
                 }
 

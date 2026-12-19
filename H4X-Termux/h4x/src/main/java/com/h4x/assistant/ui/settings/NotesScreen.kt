@@ -31,6 +31,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.h4x.assistant.agent.AgentOverlay
 import com.h4x.assistant.agent.NotesStore
 import com.h4x.assistant.ui.theme.H4XTypography
 import com.h4x.assistant.ui.theme.LocalH4XPalette
@@ -105,6 +106,10 @@ fun NotesScreen(onBack: () -> Unit) {
                             NoteAction("copy") {
                                 clipboard.setText(AnnotatedString(note.content))
                                 info = "copied"
+                            }
+                            NoteAction("open note copy") {
+                                val err = AgentOverlay.openBlankOrLatest(context, note.title, note.content)
+                                info = if (err == null) "opened in note copy" else "allow overlay permission first"
                             }
                             NoteAction("share") {
                                 val send = Intent(Intent.ACTION_SEND).apply {

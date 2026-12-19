@@ -35,6 +35,13 @@ class ConversationMemoryStore private constructor(context: Context) {
     private val gson = Gson()
     private val factsFile: File get() = File(appContext.filesDir, "h4x_memory_facts.json")
     private val turnsFile: File get() = File(appContext.filesDir, "h4x_memory_turns.json")
+    private val uiChatFile: File get() = File(appContext.filesDir, "h4x_ui_chat.json")
+
+    data class PersistedChatItem(
+        val id: Long,
+        val role: String,
+        val text: String
+    )
 
     private val _facts = MutableStateFlow(loadFacts())
     val facts: StateFlow<List<MemoryFact>> = _facts.asStateFlow()
@@ -171,9 +178,27 @@ class ConversationMemoryStore private constructor(context: Context) {
         }.trim()
     }
 
+    fun loadUiChat(): List<PersistedChatItem> = runCatching {
+        if (!uiChatFile.exists()) emptyList()
+        else gson.fromJson(uiChatFile.readText(), Array<PersistedChatItem>::class.java)?.toList().orEmpty()
+    }.getOrDefault(emptyList())
+
+    @Synchronized
+    fun persistUiChat(items: List<PersistedChatItem>) {
+        runCatching {
+            val trimmed = items.takeLast(80)
+            val tmp = File(appContext.filesDir, "h4x_ui_chat.json.tmp")
+            tmp.writeText(gson.toJson(trimmed))
+            if (!tmp.renameTo(uiChatFile)) {
+                uiChatFile.writeText(gson.toJson(trimmed))
+                tmp.delete()
+            }
+        }
+    }
+
     fun buildPromptMemoryBlock(): String {
-        val f = _facts.value.take(18)
-        val t = _turns.value.takeLast(12)
+        val f = _facts.value.take(25)
+        val t = _turns.value.takeLast(28)
         if (f.isEmpty() && t.isEmpty()) return ""
         val fmt = SimpleDateFormat("dd MMM HH:mm", Locale.US)
         return buildString {
@@ -182,7 +207,7 @@ class ConversationMemoryStore private constructor(context: Context) {
                 f.forEach { appendLine("- (${it.category}) ${it.fact}") }
             }
             if (t.isNotEmpty()) {
-                appendLine("RECENT CONVERSATION CONTEXT (never forget earlier points):")
+                appendLine("PREVIOUS CONVERSATION HISTORY (remember past sessions & details):")
                 t.forEach {
                     appendLine("- [${fmt.format(Date(it.atMs))}] ${it.role}: ${it.text}")
                 }
@@ -191,8 +216,8 @@ class ConversationMemoryStore private constructor(context: Context) {
     }
 
     companion object {
-        private const val MAX_FACTS = 80
-        private const val MAX_TURNS = 24
+        private const val MAX_FACTS = 100
+        private const val MAX_TURNS = 120
 
         @Volatile
         private var instance: ConversationMemoryStore? = null

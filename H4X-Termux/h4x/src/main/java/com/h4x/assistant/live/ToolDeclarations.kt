@@ -388,10 +388,10 @@ object ToolDeclarations {
             add(
                 decl(
                     "open_agent",
-                    "Open the floating coding Agent window and let it write code for the request. Use when the user asks to write code, a script, an app or a program. The code streams into the floating window where the user can copy it.",
+                    "Open the floating Note Copy notebook and generate/stream code straight into it (saved automatically to Notes).",
                     props = mapOf(
-                        "task" to prop("string", "Full description of the code to write, including language and requirements"),
-                        "agent" to prop("string", "Optional: gemini, codex, claude or antigravity. Leave empty for the default agent")
+                        "task" to prop("string", "Full description of the code or script to write inside Note Copy"),
+                        "agent" to prop("string", "Optional backend engine: gemini, codex, or claude. Leave empty for default")
                     ),
                     required = listOf("task")
                 )
@@ -399,11 +399,35 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "open_note_copy",
+                    "Open the floating Note Copy window ready for reading, editing, or writing notes and code.",
+                    props = mapOf(
+                        "title" to prop("string", "Optional heading for the note copy"),
+                        "content" to prop("string", "Optional initial text or code to display in Note Copy")
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "write_to_note",
+                    "Type or append text, explanations, or code directly inside the floating Note Copy window and save it in Notes.",
+                    props = mapOf(
+                        "content" to prop("string", "Exact text, notes, or code to type inside Note Copy"),
+                        "title" to prop("string", "Short note title"),
+                        "append" to prop("boolean", "True to append to current Note Copy text, false to replace (default true)")
+                    ),
+                    required = listOf("content")
+                )
+            )
+
+            add(
+                decl(
                     "save_note",
-                    "Save code or text into the user's Notes. With no content it saves the code the Agent window just wrote.",
+                    "Save text or code from Note Copy into persistent Notes.",
                     props = mapOf(
                         "title" to prop("string", "Short note title"),
-                        "content" to prop("string", "Optional text to save; omit to save the last agent code")
+                        "content" to prop("string", "Optional text to save; omit to save the current Note Copy content")
                     )
                 )
             )
@@ -411,14 +435,14 @@ object ToolDeclarations {
             add(
                 decl(
                     "copy_agent_code",
-                    "Copy the code from the Agent window to the clipboard."
+                    "Copy the text or code from Note Copy to the clipboard."
                 )
             )
 
             add(
                 decl(
                     "close_agent",
-                    "Close the floating Agent window."
+                    "Close the floating Note Copy window."
                 )
             )
 

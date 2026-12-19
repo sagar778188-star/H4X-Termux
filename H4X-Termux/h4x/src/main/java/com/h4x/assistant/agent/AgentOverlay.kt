@@ -15,6 +15,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -22,9 +23,9 @@ import android.widget.Toast
 import com.h4x.assistant.data.H4XPreferences
 
 /**
- * Floating "agent" window drawn over any app (same overlay permission as the orb).
- * The voice assistant opens it with a coding task; the model streams code into it,
- * and the buttons (or voice tools) copy the code or save it into Notes.
+ * Floating "note copy" notebook window drawn over any app (same overlay permission as the orb).
+ * H4X writes notes, explanations, or generated code straight into it, auto-saves to Notes,
+ * and lets the user edit, select, or copy with one tap.
  */
 object AgentOverlay {
 
@@ -35,9 +36,11 @@ object AgentOverlay {
     private var root: LinearLayout? = null
     private var params: WindowManager.LayoutParams? = null
     private var titleView: TextView? = null
-    private var codeView: TextView? = null
+    private var codeView: EditText? = null
     private var scrollView: ScrollView? = null
     private var stopBtn: TextView? = null
+    private var editBtn: TextView? = null
+    private var editableFocused = false
 
     @Volatile
     private var client: AgentClient? = null
@@ -67,7 +70,72 @@ object AgentOverlay {
         return if (blocks.isEmpty()) text.trim() else blocks.joinToString("\n\n")
     }
 
-    /** Opens the window and starts writing. Returns an error string, or null when started. */
+    /** Opens the Note Copy window ready for reading, editing, or dictation. */
+    fun openBlankOrLatest(
+        context: Context,
+        initialTitle: String = "",
+        initialContent: String? = null
+    ): String? {
+        val app = context.applicationContext
+        if (!Settings.canDrawOverlays(app)) return "overlay_permission_needed"
+
+        val latest = initialContent ?: lastOutput.ifBlank {
+            NotesStore.get(app).notes.value.firstOrNull()?.content.orEmpty()
+        }
+        if (initialTitle.isNotBlank()) lastTask = initialTitle
+        lastOutput = latest
+
+        main.post {
+            appContext = app
+            ensureWindow(app)
+            titleView?.text = if (initialTitle.isNotBlank()) {
+                "note copy · ${initialTitle.take(28)}"
+            } else {
+                "note copy"
+            }
+            codeView?.setText(latest)
+            stopBtn?.text = if (lastTask.isNotBlank()) "retry" else "clear"
+        }
+        return null
+    }
+
+    /** Writes or appends text/code directly into Note Copy and auto-saves it into Notes. */
+    fun writeDirectToNote(
+        context: Context,
+        title: String,
+        text: String,
+        append: Boolean = true
+    ): String? {
+        val body = text.trimEnd()
+        if (body.isBlank()) return null
+        val app = context.applicationContext
+        if (title.isNotBlank()) lastTask = title.trim()
+
+        val next = if (append && lastOutput.isNotBlank()) {
+            lastOutput.trimEnd() + "\n\n" + body
+        } else {
+            body
+        }
+        lastOutput = next
+        val saved = NotesStore.get(app).add(
+            title = title.ifBlank { lastTask.ifBlank { body.lineSequence().firstOrNull().orEmpty().take(40) } },
+            content = next,
+            source = "note copy"
+        )
+
+        if (Settings.canDrawOverlays(app)) {
+            main.post {
+                appContext = app
+                ensureWindow(app)
+                titleView?.text = "note copy · saved"
+                codeView?.setText(next)
+                scrollView?.post { scrollView?.fullScroll(View.FOCUS_DOWN) }
+            }
+        }
+        return saved.title
+    }
+
+    /** Opens the Note Copy window and starts streaming generated code into it. */
     fun open(context: Context, task: String, providerName: String?): String? {
         val app = context.applicationContext
         if (!Settings.canDrawOverlays(app)) return "overlay_permission_needed"
@@ -87,34 +155,39 @@ object AgentOverlay {
         main.post {
             client?.cancel()
             running = false
+            editableFocused = false
             root?.let { v -> runCatching { windowManager?.removeView(v) } }
             root = null
+            params = null
             titleView = null
             codeView = null
             scrollView = null
             stopBtn = null
+            editBtn = null
         }
     }
 
     fun copyCode(context: Context): Boolean {
-        val code = lastCode()
-        if (code.isBlank()) return false
+        val currentText = codeView?.text?.toString()?.takeIf { it.isNotBlank() } ?: lastOutput
+        val extracted = lastCode().ifBlank { currentText }
+        if (extracted.isBlank()) return false
         main.post {
             val cm = context.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("h4x code", code))
-            toast(context, "code copied")
+            cm.setPrimaryClip(ClipData.newPlainText("h4x note copy", extracted))
+            toast(context, "copied from note")
         }
         return true
     }
 
-    /** Saves the last agent output (or [content] when given) into Notes. Returns the saved title. */
+    /** Saves the current Note Copy output (or [content] when given) into Notes. Returns the saved title. */
     fun saveToNotes(context: Context, title: String, content: String?): String? {
-        val body = content?.takeIf { it.isNotBlank() } ?: lastCode()
+        val editorText = codeView?.text?.toString()?.takeIf { it.isNotBlank() }
+        val body = content?.takeIf { it.isNotBlank() } ?: editorText ?: lastCode()
         if (body.isBlank()) return null
         val note = NotesStore.get(context).add(
             title = title.ifBlank { lastTask.take(40) },
             content = body,
-            source = AgentProviders.label(lastProvider)
+            source = "note copy"
         )
         main.post { toast(context, "saved in notes") }
         return note.title
@@ -130,8 +203,8 @@ object AgentOverlay {
         lastTask = task
         lastProvider = provider
         lastOutput = ""
-        codeView?.text = ""
-        titleView?.text = "agent · ${AgentProviders.label(provider)} · writing"
+        codeView?.setText("")
+        titleView?.text = "note copy · writing"
         stopBtn?.text = "stop"
 
         Thread {
@@ -139,7 +212,7 @@ object AgentOverlay {
                 lastOutput += piece
                 main.post {
                     if (client === c) {
-                        codeView?.text = lastOutput
+                        codeView?.setText(lastOutput)
                         scrollView?.post { scrollView?.fullScroll(View.FOCUS_DOWN) }
                     }
                 }
@@ -148,11 +221,19 @@ object AgentOverlay {
                 if (client !== c) return@post
                 running = false
                 result.onSuccess {
-                    titleView?.text = "agent · ${AgentProviders.label(provider)} · done"
+                    titleView?.text = "note copy · saved"
+                    val clean = lastCode().ifBlank { lastOutput }
+                    if (clean.isNotBlank()) {
+                        NotesStore.get(app).add(
+                            title = task.take(40),
+                            content = clean,
+                            source = "note copy"
+                        )
+                    }
                 }.onFailure { e ->
                     val msg = (e.message ?: "failed").take(70)
-                    titleView?.text = "agent · ${AgentProviders.label(provider)} · $msg"
-                    if (lastOutput.isBlank()) codeView?.text = msg
+                    titleView?.text = "note copy · $msg"
+                    if (lastOutput.isBlank()) codeView?.setText(msg)
                 }
                 stopBtn?.text = "retry"
             }
@@ -188,17 +269,23 @@ object AgentOverlay {
             textSize = 11.5f
             setTextColor(0xFF38BDF8.toInt())
             maxLines = 1
-            text = "agent"
+            text = "note copy"
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val closeBtn = pill(app, "x", d) { close() }
         titleRow.addView(title)
         titleRow.addView(closeBtn)
 
-        val code = TextView(app).apply {
+        val code = EditText(app).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 11f
+            textSize = 11.5f
             setTextColor(0xFFE6EDF3.toInt())
+            setHintTextColor(0x779AA4B2.toInt())
+            hint = "speak or tap edit to write in note copy..."
+            background = null
+            setTextIsSelectable(true)
+            isFocusable = false
+            isFocusableInTouchMode = false
             setPadding(0, (8 * d).toInt(), 0, (8 * d).toInt())
         }
         val scroll = ScrollView(app).apply {
@@ -212,20 +299,31 @@ object AgentOverlay {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
         }
-        val copyBtn = pill(app, "copy code", d) {
-            if (!copyCode(app)) toast(app, "nothing to copy yet")
+        val editToggle = pill(app, "edit", d) {
+            toggleEditFocus(app)
         }
-        val saveBtn = pill(app, "save note", d) {
-            val t = saveToNotes(app, "", null)
+        val copyBtn = pill(app, "copy", d) {
+            lastOutput = codeView?.text?.toString().orEmpty()
+            if (!copyCode(app)) toast(app, "note copy is empty")
+        }
+        val saveBtn = pill(app, "save", d) {
+            lastOutput = codeView?.text?.toString().orEmpty()
+            val t = saveToNotes(app, "", lastOutput)
             if (t == null) toast(app, "nothing to save yet")
         }
-        val stop = pill(app, "stop", d) {
+        val stop = pill(app, "clear", d) {
             if (running) {
                 client?.cancel()
-            } else if (lastTask.isNotBlank()) {
+            } else if (lastTask.isNotBlank() && lastOutput.isBlank()) {
                 startRun(app, H4XPreferences(app), lastProvider, lastTask)
+            } else {
+                lastOutput = ""
+                lastTask = ""
+                codeView?.setText("")
+                titleView?.text = "note copy"
             }
         }
+        buttons.addView(editToggle)
         buttons.addView(copyBtn)
         buttons.addView(saveBtn)
         buttons.addView(stop)
@@ -282,6 +380,33 @@ object AgentOverlay {
         codeView = code
         scrollView = scroll
         stopBtn = stop
+        editBtn = editToggle
+    }
+
+    private fun toggleEditFocus(app: Context) {
+        val lp = params ?: return
+        val wm = windowManager ?: return
+        val v = root ?: return
+        val ed = codeView ?: return
+        editableFocused = !editableFocused
+        if (editableFocused) {
+            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+            ed.isFocusable = true
+            ed.isFocusableInTouchMode = true
+            runCatching { wm.updateViewLayout(v, lp) }
+            ed.requestFocus()
+            editBtn?.text = "lock"
+            toast(app, "edit mode on")
+        } else {
+            lastOutput = ed.text?.toString().orEmpty()
+            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            ed.clearFocus()
+            ed.isFocusable = false
+            ed.isFocusableInTouchMode = false
+            runCatching { wm.updateViewLayout(v, lp) }
+            editBtn?.text = "edit"
+            toast(app, "note locked")
+        }
     }
 
     private fun pill(ctx: Context, label: String, d: Float, onClick: () -> Unit): TextView {

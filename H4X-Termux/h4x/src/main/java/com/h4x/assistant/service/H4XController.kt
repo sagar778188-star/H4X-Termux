@@ -44,7 +44,11 @@ class H4XController private constructor(context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val micExecutor = Executors.newSingleThreadExecutor()
-    private val nextEntryId = AtomicLong(1L)
+    private val initialUiEntries = memoryStore.loadUiChat().mapNotNull { item ->
+        val role = runCatching { ChatRole.valueOf(item.role) }.getOrNull() ?: return@mapNotNull null
+        ChatEntry(item.id, role, item.text)
+    }
+    private val nextEntryId = AtomicLong((initialUiEntries.maxOfOrNull { it.id } ?: 0L) + 1L)
 
     private val wakeWordEngine = WakeWordEngine(appContext)
     private val toolDispatcher = ToolDispatcher(
@@ -76,7 +80,7 @@ class H4XController private constructor(context: Context) {
     private val _micMuted = MutableStateFlow(false)
     val micMuted: StateFlow<Boolean> = _micMuted.asStateFlow()
 
-    private val _chatEntries = MutableStateFlow<List<ChatEntry>>(emptyList())
+    private val _chatEntries = MutableStateFlow(initialUiEntries)
     val chatEntries: StateFlow<List<ChatEntry>> = _chatEntries.asStateFlow()
 
     private val _speakerVerdict = MutableStateFlow(OwnerVoiceGuard.SpeakerVerdict.UNENROLLED)
@@ -222,6 +226,7 @@ class H4XController private constructor(context: Context) {
             activeUserTranscriptId = null
             activeAssistantTranscriptId = null
             _chatEntries.value = emptyList()
+            memoryStore.persistUiChat(emptyList())
         }
     }
 
@@ -380,9 +385,12 @@ class H4XController private constructor(context: Context) {
             }
 
             if (currentList.size > MAX_CHAT_ENTRIES) {
-                _chatEntries.value = currentList.takeLast(MAX_CHAT_ENTRIES)
+                val trimmed = currentList.takeLast(MAX_CHAT_ENTRIES)
+                _chatEntries.value = trimmed
+                persistUiEntriesAsync(trimmed)
             } else {
                 _chatEntries.value = currentList
+                persistUiEntriesAsync(currentList)
             }
         }
     }
@@ -392,7 +400,17 @@ class H4XController private constructor(context: Context) {
             resetStreamingTurnIds()
             val currentList = _chatEntries.value.toMutableList()
             currentList.add(ChatEntry(nextEntryId.getAndIncrement(), role, text.trim()))
-            _chatEntries.value = currentList.takeLast(MAX_CHAT_ENTRIES)
+            val trimmed = currentList.takeLast(MAX_CHAT_ENTRIES)
+            _chatEntries.value = trimmed
+            persistUiEntriesAsync(trimmed)
+        }
+    }
+
+    private fun persistUiEntriesAsync(list: List<ChatEntry>) {
+        micExecutor.execute {
+            memoryStore.persistUiChat(
+                list.map { ConversationMemoryStore.PersistedChatItem(it.id, it.role.name, it.text) }
+            )
         }
     }
 
