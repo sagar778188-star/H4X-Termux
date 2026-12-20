@@ -63,12 +63,22 @@ class LocalQwenClient(context: Context, private val prefs: H4XPreferences) {
         return paths.map(::File).firstOrNull { it.exists() && it.canExecute() }
     }
 
-    fun isServerHealthy(): Boolean {
+    fun checkServerStatus(): Int {
         val port = prefs.getLocalModelPort()
         val req = Request.Builder().url("http://127.0.0.1:$port/health").build()
         return runCatching {
-            http.newCall(req).execute().use { it.isSuccessful }
-        }.getOrDefault(false)
+            http.newCall(req).execute().use { it.code }
+        }.getOrDefault(-1)
+    }
+
+    fun isServerHealthy(): Boolean = checkServerStatus() == 200
+
+    fun readServerLogTail(maxLines: Int = 10): String {
+        val logFile = File("/data/data/com.termux/files/home/llama_server.log")
+        if (!logFile.exists() || !logFile.canRead()) return ""
+        return runCatching {
+            logFile.readLines().takeLast(maxLines).joinToString("\n").trim()
+        }.getOrDefault("")
     }
 
     fun importFromUri(uri: Uri, onProgress: (String) -> Unit): Result<File> {
@@ -151,7 +161,7 @@ class LocalQwenClient(context: Context, private val prefs: H4XPreferences) {
         return bridge.runCommand(command = cmd, background = false)
     }
 
-    fun startServer(): Result<String> {
+    fun startServer(onProgress: (String) -> Unit = {}): Result<String> {
         if (isServerHealthy()) return Result.success("Local Qwen server already running")
         val model = findModelFile()
             ?: return Result.failure(IllegalStateException("GGUF model not found. Place qwen2.5-coder-1.5b-instruct-q5_0.gguf in Downloads or pick it in Settings -> offline qwen model."))
@@ -159,27 +169,103 @@ class LocalQwenClient(context: Context, private val prefs: H4XPreferences) {
             ?: return Result.failure(IllegalStateException("llama-server not installed in Termux yet. Tap 'install llama.cpp' first."))
 
         val port = prefs.getLocalModelPort()
-        val safeModel = model.absolutePath.replace("\"", "\\\"")
-        val safeBin = bin.absolutePath.replace("\"", "\\\"")
-        val cmd = "pkill -f 'llama-server.*--port $port' >/dev/null 2>&1 || true; " +
-            "nohup \"$safeBin\" -m \"$safeModel\" --host 127.0.0.1 --port $port -c 2048 -t 4 > \"${'$'}HOME/llama_server.log\" 2>&1 &"
-
-        TermuxBridge(appContext).runCommand(command = cmd, background = true, silent = true)
-
-        val deadline = System.currentTimeMillis() + 10_000L
-        while (System.currentTimeMillis() < deadline) {
-            if (isServerHealthy()) {
-                return Result.success("Local Qwen running on 127.0.0.1:$port")
-            }
-            runCatching { Thread.sleep(400L) }
+        val homeDir = File("/data/data/com.termux/files/home").apply { mkdirs() }
+        val logFile = File(homeDir, "llama_server.log")
+        runCatching {
+            activeProcess?.destroyForcibly()
+            activeProcess = null
+            if (logFile.exists()) logFile.writeText("")
         }
-        return Result.failure(IllegalStateException("llama-server started but did not respond on port $port yet. Check ~/llama_server.log in Termux."))
+
+        if (appContext.packageName == "com.termux") {
+            val prefix = "/data/data/com.termux/files/usr"
+            val tmpDir = File("$prefix/tmp").apply { mkdirs() }
+            val launchResult = runCatching {
+                runCatching {
+                    ProcessBuilder("$prefix/bin/pkill", "-x", "llama-server")
+                        .redirectErrorStream(true)
+                        .start()
+                        .waitFor(1500, TimeUnit.MILLISECONDS)
+                }
+                val pb = ProcessBuilder(
+                    bin.absolutePath,
+                    "-m", model.absolutePath,
+                    "--host", "127.0.0.1",
+                    "--port", port.toString(),
+                    "-c", "2048",
+                    "-t", "4"
+                ).apply {
+                    directory(homeDir)
+                    redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
+                    redirectErrorStream(true)
+                    redirectOutput(logFile)
+                    val env = environment()
+                    env["HOME"] = homeDir.absolutePath
+                    env["PREFIX"] = prefix
+                    env["TMPDIR"] = tmpDir.absolutePath
+                    env["PATH"] = "$prefix/bin:$prefix/bin/applets:${env["PATH"].orEmpty()}"
+                    val binDir = bin.parentFile?.absolutePath.orEmpty()
+                    val libs = listOfNotNull(
+                        "$prefix/lib",
+                        binDir.takeIf { it.isNotBlank() },
+                        "${homeDir.absolutePath}/llama.cpp/build/bin",
+                        "${homeDir.absolutePath}/llama.cpp/build/src"
+                    ).distinct().joinToString(":")
+                    val oldLd = env["LD_LIBRARY_PATH"].orEmpty()
+                    env["LD_LIBRARY_PATH"] = if (oldLd.isNotBlank()) "$libs:$oldLd" else libs
+                }
+                activeProcess = pb.start()
+            }
+            if (launchResult.isFailure) {
+                return Result.failure(
+                    IllegalStateException("Failed to launch llama-server: ${launchResult.exceptionOrNull()?.message}")
+                )
+            }
+        } else {
+            val safeModel = model.absolutePath.replace("\"", "\\\"")
+            val safeBin = bin.absolutePath.replace("\"", "\\\"")
+            val cmd = "export LD_LIBRARY_PATH=/data/data/com.termux/files/usr/lib:\${LD_LIBRARY_PATH:-}; " +
+                "pkill -f '[l]lama-server.*--port $port' >/dev/null 2>&1 || true; " +
+                "nohup \"$safeBin\" -m \"$safeModel\" --host 127.0.0.1 --port $port -c 2048 -t 4 </dev/null > \"${'$'}HOME/llama_server.log\" 2>&1 &"
+            TermuxBridge(appContext).runCommand(command = cmd, background = true, silent = true)
+        }
+
+        val startAt = System.currentTimeMillis()
+        var deadline = startAt + 45_000L
+        var extendedForLoad = false
+        while (System.currentTimeMillis() < deadline) {
+            val proc = activeProcess
+            if (proc != null && !proc.isAlive) {
+                val exitCode = runCatching { proc.exitValue() }.getOrDefault(-1)
+                activeProcess = null
+                val tail = readServerLogTail(10).ifBlank { "no log output" }
+                return Result.failure(IllegalStateException("llama-server exited ($exitCode): $tail"))
+            }
+            when (checkServerStatus()) {
+                200 -> return Result.success("Local Qwen running on 127.0.0.1:$port")
+                503 -> {
+                    onProgress("loading model weights into RAM...")
+                    if (!extendedForLoad) {
+                        extendedForLoad = true
+                        deadline = startAt + 75_000L
+                    }
+                }
+            }
+            runCatching { Thread.sleep(500L) }
+        }
+        val tail = readServerLogTail(10)
+        val detail = if (tail.isNotBlank()) "\n$tail" else " Check ~/llama_server.log in Termux."
+        return Result.failure(IllegalStateException("llama-server did not respond on port $port.$detail"))
     }
 
     fun stopServer() {
         val port = prefs.getLocalModelPort()
+        runCatching {
+            activeProcess?.destroy()
+            activeProcess = null
+        }
         TermuxBridge(appContext).runCommand(
-            command = "pkill -f 'llama-server.*--port $port' >/dev/null 2>&1 || pkill -f llama-server >/dev/null 2>&1 || true",
+            command = "pkill -f '[l]lama-server.*--port $port' >/dev/null 2>&1 || pkill -x llama-server >/dev/null 2>&1 || true",
             background = true,
             silent = true
         )
@@ -265,5 +351,8 @@ class LocalQwenClient(context: Context, private val prefs: H4XPreferences) {
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
+
+        @Volatile
+        private var activeProcess: Process? = null
     }
 }

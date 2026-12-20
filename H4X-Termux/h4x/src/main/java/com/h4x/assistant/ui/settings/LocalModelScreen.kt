@@ -69,7 +69,7 @@ fun LocalModelScreen(
             val mf = client.findModelFile()
             modelLabel = if (mf != null) {
                 val mb = mf.length() / (1024L * 1024L)
-                "${mf.name} ($mb MB)"
+                "${mf.name} ($mb MB)\n${mf.parent.orEmpty()}"
             } else {
                 "not found (copy .gguf to Downloads or pick file)"
             }
@@ -232,7 +232,9 @@ fun LocalModelScreen(
                                 status = "server stopped"
                             } else {
                                 status = "starting llama-server (loading GGUF into RAM)..."
-                                val res = withContext(Dispatchers.IO) { client.startServer() }
+                                val res = withContext(Dispatchers.IO) {
+                                    client.startServer { msg -> status = msg }
+                                }
                                 status = res.fold(
                                     onSuccess = { it },
                                     onFailure = { it.message ?: "start failed" }
@@ -245,26 +247,48 @@ fun LocalModelScreen(
                 )
             }
 
-            ModelPill(
-                label = "test local qwen",
-                selected = false,
-                onClick = {
-                    if (busy) return@ModelPill
-                    busy = true
-                    testReply = "thinking locally..."
-                    scope.launch {
-                        val res = withContext(Dispatchers.IO) {
-                            client.chatOnce(
-                                "You are Qwen running offline inside H4X-Termux. Reply concisely.",
-                                "Write a 2-line bash command to check open ports on localhost."
-                            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ModelPill(
+                    label = "test local qwen",
+                    selected = false,
+                    onClick = {
+                        if (busy) return@ModelPill
+                        busy = true
+                        status = "starting/querying local qwen..."
+                        testReply = "thinking locally..."
+                        scope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                val up = client.startServer { msg -> status = msg }
+                                if (up.isFailure) {
+                                    Result.failure(up.exceptionOrNull()!!)
+                                } else {
+                                    client.chatOnce(
+                                        "You are Qwen running offline inside H4X-Termux. Reply concisely.",
+                                        "Write a 2-line bash command to check open ports on localhost."
+                                    )
+                                }
+                            }
+                            status = if (res.isSuccess) "local qwen ready" else ""
+                            testReply = res.getOrElse { "failed: ${it.message}" }
+                            refreshStatus()
+                            busy = false
                         }
-                        testReply = res.getOrElse { "failed: ${it.message}" }
-                        refreshStatus()
-                        busy = false
                     }
-                }
-            )
+                )
+                ModelPill(
+                    label = "server log",
+                    selected = false,
+                    onClick = {
+                        if (busy) return@ModelPill
+                        scope.launch {
+                            val log = withContext(Dispatchers.IO) {
+                                client.readServerLogTail(14).ifBlank { "no llama_server.log entries yet" }
+                            }
+                            testReply = log
+                        }
+                    }
+                )
+            }
 
             if (status.isNotBlank()) {
                 Text(text = status, style = H4XTypography.statusMono, color = palette.primary)

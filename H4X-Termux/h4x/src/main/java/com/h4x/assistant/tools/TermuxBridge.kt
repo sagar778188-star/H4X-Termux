@@ -457,6 +457,9 @@ class TermuxBridge(
                 val basePath = "$TERMUX_PREFIX/bin:$TERMUX_PREFIX/bin/applets"
                 val existingPath = env["PATH"].orEmpty()
                 env["PATH"] = if (existingPath.isNotBlank()) "$basePath:$existingPath" else "$basePath:/system/bin:/system/xbin"
+                val baseLib = "$TERMUX_PREFIX/lib"
+                val existingLib = env["LD_LIBRARY_PATH"].orEmpty()
+                env["LD_LIBRARY_PATH"] = if (existingLib.isNotBlank()) "$baseLib:$existingLib" else baseLib
                 val execLib = "$TERMUX_PREFIX/lib/libtermux-exec.so"
                 if (File(execLib).exists()) {
                     env["LD_PRELOAD"] = execLib
