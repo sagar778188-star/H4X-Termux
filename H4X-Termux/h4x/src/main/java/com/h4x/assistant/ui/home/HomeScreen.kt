@@ -372,12 +372,12 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (!glassTerminalOpen && (inSession || chatEntries.isNotEmpty())) {
                         MonoTapLabel(
-                            label = if (transcriptExpanded) "orb" else "transcript",
+                            label = if (transcriptExpanded) "orb" else "chat",
                             color = palette.secondary,
                             onClick = { transcriptExpanded = !transcriptExpanded }
                         )
@@ -395,7 +395,7 @@ fun HomeScreen(
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val triggerBg = when {
@@ -414,6 +414,8 @@ fun HomeScreen(
                         text = if (talkMode == "personal") "personal" else "public",
                         style = H4XTypography.statusMono,
                         color = if (talkMode == "personal") palette.primary else palette.secondary,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier
                             .clip(RoundedCornerShape(99.dp))
                             .background(
@@ -430,13 +432,15 @@ fun HomeScreen(
                                 indication = null,
                                 onClick = onToggleTalkMode
                             )
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(horizontal = 9.dp, vertical = 6.dp)
                     )
 
                     Text(
                         text = voiceGenderLabel,
                         style = H4XTypography.statusMono,
                         color = palette.secondary,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier
                             .clip(RoundedCornerShape(99.dp))
                             .background(if (palette.isDark) Color(0x14FFFFFF) else Color(0x10000000))
@@ -445,13 +449,15 @@ fun HomeScreen(
                                 indication = null,
                                 onClick = onToggleVoiceGender
                             )
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(horizontal = 9.dp, vertical = 6.dp)
                     )
 
                     Text(
                         text = if (glassTerminalOpen) ">_ voice" else ">_ term",
                         style = H4XTypography.statusMono,
                         color = triggerColor,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier
                             .clip(RoundedCornerShape(99.dp))
                             .background(triggerBg)

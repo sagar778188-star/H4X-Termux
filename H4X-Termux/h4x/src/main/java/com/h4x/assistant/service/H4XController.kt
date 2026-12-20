@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -52,6 +53,14 @@ class H4XController private constructor(context: Context) {
 
     @Volatile
     private var offlineTtsReady: Boolean = false
+
+    private val offlineActive = AtomicBoolean(false)
+
+    @Volatile
+    private var offlineListenCancelled: Boolean = false
+
+    @Volatile
+    private var pendingOfflineSpeech: Pair<String, (() -> Unit)?>? = null
     private val initialUiEntries = memoryStore.loadUiChat().mapNotNull { item ->
         val role = runCatching { ChatRole.valueOf(item.role) }.getOrNull() ?: return@mapNotNull null
         ChatEntry(item.id, role, item.text)
@@ -138,6 +147,19 @@ class H4XController private constructor(context: Context) {
 
     fun toggleManualSession() {
         micExecutor.execute {
+            if (offlineActive.get()) {
+                offlineListenCancelled = true
+                if (_orbState.value != OrbState.LISTENING) {
+                    stopOfflineTts()
+                    _orbState.value = OrbState.STANDBY
+                    _inLiveSession.value = false
+                    _audioLevel.value = 0f
+                    offlineActive.set(false)
+                    ensureWakeListeningIfStandby()
+                }
+                return@execute
+            }
+
             val running = activeSession
             if (running != null) {
                 if (_orbState.value == OrbState.SPEAKING) {
@@ -151,8 +173,13 @@ class H4XController private constructor(context: Context) {
                 showTransientError("mic permission needed")
                 return@execute
             }
-            if (prefs.getAiEngineMode() == "qwen_offline") {
-                showTransientError("qwen offline active — type in chat or switch to hybrid for live voice")
+            val offlineWanted = prefs.getAiEngineMode() == "qwen_offline" ||
+                (prefs.getApiKey().isNullOrBlank() &&
+                    com.h4x.assistant.tools.LocalQwenClient(appContext, prefs).findModelFile() != null)
+            if (offlineWanted) {
+                wakeWordEngine.stopSync()
+                stopOfflineTts()
+                startOfflineVoiceTurn()
                 return@execute
             }
 
@@ -167,6 +194,13 @@ class H4XController private constructor(context: Context) {
 
     fun endLiveSession() {
         micExecutor.execute {
+            offlineListenCancelled = true
+            stopOfflineTts()
+            if (offlineActive.compareAndSet(true, false)) {
+                _orbState.value = OrbState.STANDBY
+                _inLiveSession.value = false
+                _audioLevel.value = 0f
+            }
             activeSession?.stop()
         }
     }
@@ -326,6 +360,9 @@ class H4XController private constructor(context: Context) {
 
     fun stopAll() {
         micExecutor.execute {
+            offlineListenCancelled = true
+            stopOfflineTts()
+            offlineActive.set(false)
             activeSession?.stop()
             activeSession = null
             wakeWordEngine.stopSync()
@@ -340,6 +377,14 @@ class H4XController private constructor(context: Context) {
     private fun onWakePhraseDetected() {
         micExecutor.execute {
             wakeWordEngine.stopSync()
+            val offlineWanted = prefs.getAiEngineMode() == "qwen_offline" ||
+                (prefs.getApiKey().isNullOrBlank() &&
+                    com.h4x.assistant.tools.LocalQwenClient(appContext, prefs).findModelFile() != null)
+            if (offlineWanted) {
+                stopOfflineTts()
+                startOfflineVoiceTurn()
+                return@execute
+            }
             if (prefs.getApiKey().isNullOrBlank()) {
                 showTransientError("add your api key in settings")
                 if (prefs.isWakeWordEnabled() && hasRecordAudioPermission()) {
@@ -518,12 +563,195 @@ class H4XController private constructor(context: Context) {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    private fun startOfflineVoiceTurn() {
+        if (!offlineActive.compareAndSet(false, true)) return
+        offlineListenCancelled = false
+        qwenExecutor.execute {
+            com.h4x.assistant.license.LicenseManager.start(appContext)
+            if (!com.h4x.assistant.license.LicenseManager.isAllowed()) {
+                offlineActive.set(false)
+                showTransientError("license locked")
+                return@execute
+            }
+            val qwen = com.h4x.assistant.tools.LocalQwenClient(appContext, prefs)
+            if (qwen.findModelFile() == null) {
+                offlineActive.set(false)
+                showTransientError("qwen gguf missing — open settings > offline qwen model")
+                return@execute
+            }
+
+            _orbState.value = OrbState.LISTENING
+            _inLiveSession.value = true
+            H4XForegroundService.updateNotificationState(appContext, taskRunning = true)
+
+            val spoken = captureOfflineSpeechText()
+            _audioLevel.value = 0f
+
+            if (spoken.isBlank()) {
+                val wasCancelled = offlineListenCancelled
+                _orbState.value = OrbState.STANDBY
+                _inLiveSession.value = false
+                offlineActive.set(false)
+                H4XForegroundService.updateNotificationState(appContext, taskRunning = false)
+                if (!wasCancelled) {
+                    showTransientError("didn't catch speech — tap orb & speak cleanly")
+                }
+                ensureWakeListeningIfStandby()
+                return@execute
+            }
+
+            appendExactEntry(ChatRole.USER, spoken)
+            _orbState.value = OrbState.THINKING
+
+            try {
+                val systemPrompt = "You are H4X offline Qwen coding & Termux voice assistant. " +
+                    "Give concise, accurate code, Linux/Termux CLI solutions, and cybersecurity guidance strictly for authorized testing and learning. " +
+                    "Keep spoken explanations short and direct."
+                val res = qwen.chatOnce(systemPrompt, spoken)
+                if (res.isSuccess) {
+                    val reply = res.getOrThrow().trim().ifBlank { "done." }
+                    appendExactEntry(ChatRole.ASSISTANT, reply)
+                    memoryStore.recordTurn("user", spoken)
+                    memoryStore.recordTurn("assistant", reply)
+                    _orbState.value = OrbState.SPEAKING
+                    speakOfflineReply(reply) {
+                        _orbState.value = OrbState.STANDBY
+                        _inLiveSession.value = false
+                        offlineActive.set(false)
+                        ensureWakeListeningIfStandby()
+                    }
+                } else {
+                    val err = res.exceptionOrNull()?.message ?: "local qwen failed"
+                    showTransientError(err)
+                    _orbState.value = OrbState.STANDBY
+                    _inLiveSession.value = false
+                    offlineActive.set(false)
+                    ensureWakeListeningIfStandby()
+                }
+            } catch (t: Throwable) {
+                showTransientError(t.message ?: "offline voice failed")
+                _orbState.value = OrbState.STANDBY
+                _inLiveSession.value = false
+                offlineActive.set(false)
+                ensureWakeListeningIfStandby()
+            } finally {
+                H4XForegroundService.updateNotificationState(appContext, taskRunning = false)
+            }
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun captureOfflineSpeechText(): String {
+        val sampleRate = 16_000
+        val readBytes = 3_200
+        val model = runCatching { com.h4x.assistant.wake.VoskModelLoader.loadOrGet(appContext) }.getOrNull()
+            ?: return ""
+        val rec = runCatching { org.vosk.Recognizer(model, sampleRate.toFloat()) }.getOrNull()
+            ?: return ""
+        val minBuf = android.media.AudioRecord.getMinBufferSize(
+            sampleRate,
+            android.media.AudioFormat.CHANNEL_IN_MONO,
+            android.media.AudioFormat.ENCODING_PCM_16BIT
+        )
+        if (minBuf <= 0) {
+            runCatching { rec.close() }
+            return ""
+        }
+        val bufSize = maxOf(minBuf, readBytes * 4)
+        var record = runCatching {
+            android.media.AudioRecord(
+                android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                sampleRate,
+                android.media.AudioFormat.CHANNEL_IN_MONO,
+                android.media.AudioFormat.ENCODING_PCM_16BIT,
+                bufSize
+            ).takeIf { it.state == android.media.AudioRecord.STATE_INITIALIZED }
+        }.getOrNull() ?: runCatching {
+            android.media.AudioRecord(
+                android.media.MediaRecorder.AudioSource.MIC,
+                sampleRate,
+                android.media.AudioFormat.CHANNEL_IN_MONO,
+                android.media.AudioFormat.ENCODING_PCM_16BIT,
+                bufSize
+            ).takeIf { it.state == android.media.AudioRecord.STATE_INITIALIZED }
+        }.getOrNull()
+
+        if (record == null) {
+            runCatching { rec.close() }
+            return ""
+        }
+
+        val acceptedParts = mutableListOf<String>()
+        try {
+            record.startRecording()
+            val buf = ByteArray(readBytes)
+            val startMs = System.currentTimeMillis()
+            var heardSpeech = false
+            var lastSpeechMs = startMs
+            while (!offlineListenCancelled && System.currentTimeMillis() - startMs < 12_000L) {
+                val n = record.read(buf, 0, buf.size)
+                if (n <= 0) {
+                    Thread.sleep(15L)
+                    continue
+                }
+                var sumSq = 0.0
+                var i = 0
+                while (i + 1 < n) {
+                    val sample = ((buf[i + 1].toInt() shl 8) or (buf[i].toInt() and 0xFF)).toShort().toDouble()
+                    sumSq += sample * sample
+                    i += 2
+                }
+                val rms = if (n >= 2) kotlin.math.sqrt(sumSq / (n / 2)) else 0.0
+                _audioLevel.value = (rms / 3500.0).toFloat().coerceIn(0f, 1f)
+
+                val accepted = rec.acceptWaveForm(buf, n)
+                if (accepted) {
+                    val phrase = extractVoskField(rec.result, "text")
+                    if (phrase.isNotBlank()) {
+                        acceptedParts.add(phrase)
+                        heardSpeech = true
+                        lastSpeechMs = System.currentTimeMillis()
+                        break
+                    }
+                } else {
+                    val partial = extractVoskField(rec.partialResult, "partial")
+                    if (partial.isNotBlank() || rms > 600.0) {
+                        heardSpeech = true
+                        lastSpeechMs = System.currentTimeMillis()
+                    }
+                }
+
+                val now = System.currentTimeMillis()
+                if (heardSpeech && now - lastSpeechMs > 1_400L) {
+                    break
+                }
+            }
+            val tail = extractVoskField(rec.finalResult, "text")
+            if (tail.isNotBlank()) acceptedParts.add(tail)
+        } catch (_: Throwable) {
+        } finally {
+            runCatching { record.stop() }
+            runCatching { record.release() }
+            runCatching { rec.close() }
+        }
+        return acceptedParts.joinToString(" ").replace(Regex("\\s+"), " ").trim()
+    }
+
+    private fun extractVoskField(json: String?, key: String): String {
+        if (json.isNullOrBlank()) return ""
+        return runCatching {
+            com.google.gson.JsonParser.parseString(json).asJsonObject.get(key)?.asString?.trim().orEmpty()
+        }.getOrDefault("")
+    }
+
     private fun handleOfflineQwenTurn(rawUserText: String, qwenPrompt: String) {
         qwenExecutor.execute {
             H4XForegroundService.updateNotificationState(appContext, taskRunning = true)
+            _orbState.value = OrbState.THINKING
             try {
                 val qwen = com.h4x.assistant.tools.LocalQwenClient(appContext, prefs)
                 if (qwen.findModelFile() == null) {
+                    _orbState.value = OrbState.STANDBY
                     showTransientError("qwen gguf missing — open settings > offline qwen model")
                     return@execute
                 }
@@ -536,9 +764,15 @@ class H4XController private constructor(context: Context) {
                     appendExactEntry(ChatRole.ASSISTANT, reply)
                     memoryStore.recordTurn("user", rawUserText)
                     memoryStore.recordTurn("assistant", reply)
-                    speakOfflineReply(reply)
+                    _orbState.value = OrbState.SPEAKING
+                    speakOfflineReply(reply) {
+                        if (!offlineActive.get() && activeSession == null) {
+                            _orbState.value = OrbState.STANDBY
+                        }
+                    }
                 } else {
                     val err = res.exceptionOrNull()?.message ?: "local qwen failed"
+                    _orbState.value = OrbState.STANDBY
                     showTransientError(err)
                 }
             } finally {
@@ -548,46 +782,73 @@ class H4XController private constructor(context: Context) {
     }
 
     private fun stopOfflineTts() {
+        pendingOfflineSpeech = null
         runCatching { offlineTts?.stop() }
     }
 
-    private fun speakOfflineReply(rawText: String) {
+    private fun speakOfflineReply(rawText: String, onDone: (() -> Unit)? = null) {
         val clean = rawText
             .replace(Regex("```[\\s\\S]*?```"), " code block shown on screen. ")
             .replace(Regex("[`*_#>]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
             .take(500)
-        if (clean.isEmpty()) return
+        if (clean.isEmpty()) {
+            onDone?.invoke()
+            return
+        }
+
+        val female = com.h4x.assistant.data.H4XConstants.isFemaleVoice(prefs.getVoice())
+        val pitch = if (female) 1.12f else 0.90f
 
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             val existing = offlineTts
-            if (existing != null && offlineTtsReady) {
+            val speakNow: (android.speech.tts.TextToSpeech) -> Unit = { tts ->
+                val uttId = "h4x_qwen_${System.currentTimeMillis()}"
+                tts.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) {
+                        if (utteranceId == uttId) onDone?.invoke()
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        if (utteranceId == uttId) onDone?.invoke()
+                    }
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        if (utteranceId == uttId) onDone?.invoke()
+                    }
+                })
                 runCatching {
-                    existing.speak(
-                        clean,
-                        android.speech.tts.TextToSpeech.QUEUE_FLUSH,
-                        null,
-                        "h4x_qwen_${System.currentTimeMillis()}"
-                    )
-                }
+                    tts.language = java.util.Locale.getDefault()
+                    tts.setSpeechRate(1.05f)
+                    tts.setPitch(pitch)
+                    val code = tts.speak(clean, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, uttId)
+                    if (code != android.speech.tts.TextToSpeech.SUCCESS) {
+                        onDone?.invoke()
+                    }
+                }.onFailure { onDone?.invoke() }
+            }
+
+            if (existing != null && offlineTtsReady) {
+                speakNow(existing)
                 return@post
             }
+            pendingOfflineSpeech = clean to onDone
             if (existing == null) {
                 var engine: android.speech.tts.TextToSpeech? = null
                 engine = android.speech.tts.TextToSpeech(appContext) { status ->
                     if (status == android.speech.tts.TextToSpeech.SUCCESS) {
                         offlineTtsReady = true
-                        runCatching {
-                            engine?.language = java.util.Locale.getDefault()
-                            engine?.setSpeechRate(1.05f)
-                            engine?.speak(
-                                clean,
-                                android.speech.tts.TextToSpeech.QUEUE_FLUSH,
-                                null,
-                                "h4x_qwen_${System.currentTimeMillis()}"
-                            )
+                        val latest = pendingOfflineSpeech
+                        pendingOfflineSpeech = null
+                        val ttsObj = engine
+                        if (ttsObj != null && latest != null) {
+                            speakOfflineReply(latest.first, latest.second)
                         }
+                    } else {
+                        val cb = pendingOfflineSpeech?.second
+                        pendingOfflineSpeech = null
+                        cb?.invoke()
                     }
                 }
                 offlineTts = engine
