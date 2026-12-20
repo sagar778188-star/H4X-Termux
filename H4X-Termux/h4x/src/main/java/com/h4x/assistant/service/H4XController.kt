@@ -45,6 +45,13 @@ class H4XController private constructor(context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val micExecutor = Executors.newSingleThreadExecutor()
+    private val qwenExecutor = Executors.newSingleThreadExecutor()
+
+    @Volatile
+    private var offlineTts: android.speech.tts.TextToSpeech? = null
+
+    @Volatile
+    private var offlineTtsReady: Boolean = false
     private val initialUiEntries = memoryStore.loadUiChat().mapNotNull { item ->
         val role = runCatching { ChatRole.valueOf(item.role) }.getOrNull() ?: return@mapNotNull null
         ChatEntry(item.id, role, item.text)
@@ -144,6 +151,11 @@ class H4XController private constructor(context: Context) {
                 showTransientError("mic permission needed")
                 return@execute
             }
+            if (prefs.getAiEngineMode() == "qwen_offline") {
+                showTransientError("qwen offline active — type in chat or switch to hybrid for live voice")
+                return@execute
+            }
+
             if (prefs.getApiKey().isNullOrBlank()) {
                 showTransientError("add your api key in settings")
                 return@execute
@@ -235,8 +247,27 @@ class H4XController private constructor(context: Context) {
         val text = rawText.trim()
         if (text.isEmpty()) return
 
+        stopOfflineTts()
+
+        val forceQwen = text.startsWith("/qwen ", ignoreCase = true) || text.equals("/qwen", ignoreCase = true)
+        val offlineEngine = prefs.getAiEngineMode() == "qwen_offline"
+        val fallbackOffline = prefs.getApiKey().isNullOrBlank() &&
+            com.h4x.assistant.tools.LocalQwenClient(appContext, prefs).findModelFile() != null &&
+            !text.startsWith("/img", ignoreCase = true)
+
+        if (forceQwen || offlineEngine || fallbackOffline) {
+            val qwenPrompt = if (forceQwen) text.drop(5).trim() else text
+            appendExactEntry(ChatRole.USER, text)
+            if (qwenPrompt.isEmpty()) {
+                appendExactEntry(ChatRole.ASSISTANT, "usage: /qwen <coding, termux, or authorized lab question>")
+                return
+            }
+            handleOfflineQwenTurn(text, qwenPrompt)
+            return
+        }
+
         if (prefs.getApiKey().isNullOrBlank()) {
-            showTransientError("add your api key in settings")
+            showTransientError("add your api key in settings (or load qwen gguf)")
             return
         }
 
@@ -485,6 +516,83 @@ class H4XController private constructor(context: Context) {
             appContext,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun handleOfflineQwenTurn(rawUserText: String, qwenPrompt: String) {
+        qwenExecutor.execute {
+            H4XForegroundService.updateNotificationState(appContext, taskRunning = true)
+            try {
+                val qwen = com.h4x.assistant.tools.LocalQwenClient(appContext, prefs)
+                if (qwen.findModelFile() == null) {
+                    showTransientError("qwen gguf missing — open settings > offline qwen model")
+                    return@execute
+                }
+                val systemPrompt = "You are H4X offline Qwen coding & Termux assistant. " +
+                    "Give concise, accurate code, Linux/Termux CLI solutions, and cybersecurity guidance strictly for authorized testing and learning. " +
+                    "Keep non-code explanations brief."
+                val res = qwen.chatOnce(systemPrompt, qwenPrompt)
+                if (res.isSuccess) {
+                    val reply = res.getOrThrow().trim().ifBlank { "done." }
+                    appendExactEntry(ChatRole.ASSISTANT, reply)
+                    memoryStore.recordTurn("user", rawUserText)
+                    memoryStore.recordTurn("assistant", reply)
+                    speakOfflineReply(reply)
+                } else {
+                    val err = res.exceptionOrNull()?.message ?: "local qwen failed"
+                    showTransientError(err)
+                }
+            } finally {
+                H4XForegroundService.updateNotificationState(appContext, taskRunning = false)
+            }
+        }
+    }
+
+    private fun stopOfflineTts() {
+        runCatching { offlineTts?.stop() }
+    }
+
+    private fun speakOfflineReply(rawText: String) {
+        val clean = rawText
+            .replace(Regex("```[\\s\\S]*?```"), " code block shown on screen. ")
+            .replace(Regex("[`*_#>]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(500)
+        if (clean.isEmpty()) return
+
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            val existing = offlineTts
+            if (existing != null && offlineTtsReady) {
+                runCatching {
+                    existing.speak(
+                        clean,
+                        android.speech.tts.TextToSpeech.QUEUE_FLUSH,
+                        null,
+                        "h4x_qwen_${System.currentTimeMillis()}"
+                    )
+                }
+                return@post
+            }
+            if (existing == null) {
+                var engine: android.speech.tts.TextToSpeech? = null
+                engine = android.speech.tts.TextToSpeech(appContext) { status ->
+                    if (status == android.speech.tts.TextToSpeech.SUCCESS) {
+                        offlineTtsReady = true
+                        runCatching {
+                            engine?.language = java.util.Locale.getDefault()
+                            engine?.setSpeechRate(1.05f)
+                            engine?.speak(
+                                clean,
+                                android.speech.tts.TextToSpeech.QUEUE_FLUSH,
+                                null,
+                                "h4x_qwen_${System.currentTimeMillis()}"
+                            )
+                        }
+                    }
+                }
+                offlineTts = engine
+            }
+        }
     }
 
     companion object {

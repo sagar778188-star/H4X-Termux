@@ -8,6 +8,7 @@ import com.h4x.assistant.auth.AccountStore
 import com.h4x.assistant.auth.GoogleAuth
 import com.h4x.assistant.data.H4XConstants
 import com.h4x.assistant.data.H4XPreferences
+import com.h4x.assistant.tools.LocalQwenClient
 import com.h4x.assistant.tools.TermuxBridge
 import java.io.File
 import okhttp3.Call
@@ -22,11 +23,13 @@ object AgentProviders {
     const val GEMINI = "gemini"
     const val OPENAI = "openai"
     const val ANTHROPIC = "anthropic"
+    const val QWEN_LOCAL = "qwen_local"
 
-    val all = listOf(GEMINI, OPENAI, ANTHROPIC)
+    val all = listOf(GEMINI, QWEN_LOCAL, OPENAI, ANTHROPIC)
 
     fun label(provider: String): String = when (provider) {
         GEMINI -> "gemini"
+        QWEN_LOCAL -> "qwen offline"
         OPENAI -> "codex / openai"
         ANTHROPIC -> "claude"
         else -> provider
@@ -34,6 +37,7 @@ object AgentProviders {
 
     fun defaultModel(provider: String): String = when (provider) {
         GEMINI -> H4XConstants.GEMINI_REST_MODEL
+        QWEN_LOCAL -> "qwen2.5-coder-1.5b-instruct-q5_0.gguf"
         OPENAI -> "gpt-4.1"
         ANTHROPIC -> "claude-sonnet-5-5"
         else -> ""
@@ -43,6 +47,7 @@ object AgentProviders {
     fun resolve(name: String?, fallback: String): String {
         val n = name.orEmpty().lowercase()
         return when {
+            n.contains("qwen") || n.contains("local") || n.contains("offline") || n.contains("queen") -> QWEN_LOCAL
             n.contains("codex") || n.contains("openai") || n.contains("gpt") -> OPENAI
             n.contains("claude") || n.contains("anthropic") -> ANTHROPIC
             n.contains("gemini") || n.contains("antigravity") || n.contains("google") -> GEMINI
@@ -81,9 +86,11 @@ class AgentClient(context: Context, private val prefs: H4XPreferences) {
             }
         }
         return try {
-            when (provider) {
-                AgentProviders.OPENAI -> runOpenAi(task, sink)
-                AgentProviders.ANTHROPIC -> runAnthropic(task, sink)
+            when {
+                provider == AgentProviders.QWEN_LOCAL || prefs.getAiEngineMode() == "qwen_offline" ->
+                    runLocalQwen(task, sink)
+                provider == AgentProviders.OPENAI -> runOpenAi(task, sink)
+                provider == AgentProviders.ANTHROPIC -> runAnthropic(task, sink)
                 else -> runGemini(task, sink)
             }
             if (cancelled) Result.failure(IllegalStateException("stopped"))
@@ -92,6 +99,13 @@ class AgentClient(context: Context, private val prefs: H4XPreferences) {
         } catch (t: Throwable) {
             if (cancelled) Result.failure(IllegalStateException("stopped"))
             else Result.failure(t)
+        }
+    }
+
+    private fun runLocalQwen(task: String, sink: (String) -> Unit) {
+        val res = LocalQwenClient(appContext, prefs).streamChatCompletion(SYSTEM_PROMPT, task, sink)
+        if (res.isFailure) {
+            throw res.exceptionOrNull() ?: IllegalStateException("local qwen error")
         }
     }
 

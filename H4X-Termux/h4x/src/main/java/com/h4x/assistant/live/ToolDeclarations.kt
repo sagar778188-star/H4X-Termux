@@ -460,6 +460,17 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "ask_local_qwen",
+                    "Query the on-device offline Qwen 2.5 Coder GGUF model running in Termux (llama.cpp) for local coding, Termux scripting, or offline assistance.",
+                    props = mapOf(
+                        "prompt" to prop("string", "Prompt or coding/Termux question for Local Qwen")
+                    ),
+                    required = listOf("prompt")
+                )
+            )
+
+            add(
+                decl(
                     "task_done",
                     "Mark the multi-step phone task complete and reset the step budget.",
                     props = mapOf("summary" to prop("string", "Short plain-English summary")),

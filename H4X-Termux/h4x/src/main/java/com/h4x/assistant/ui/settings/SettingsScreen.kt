@@ -65,6 +65,7 @@ fun SettingsScreen(
     onOpenNotes: () -> Unit = {},
     onOpenVoiceLock: () -> Unit = {},
     onOpenMemory: () -> Unit = {},
+    onOpenLocalModel: () -> Unit = {},
     onPersonaModeChanged: (String) -> Unit = {},
     onRequestCallPermissions: () -> Unit = {}
 ) {
@@ -290,6 +291,17 @@ fun SettingsScreen(
                     keepPrefs.setAutoAnswerCallsEnabled(next)
                     if (next) onRequestCallPermissions()
                 }
+            )
+
+            val engineLabel = when (keepPrefs.getAiEngineMode()) {
+                "qwen_offline" -> "qwen offline"
+                "gemini" -> "gemini only"
+                else -> "hybrid"
+            }
+            SettingsActionRow(
+                label = "offline qwen model",
+                value = engineLabel,
+                onClick = onOpenLocalModel
             )
 
             SettingsActionRow(

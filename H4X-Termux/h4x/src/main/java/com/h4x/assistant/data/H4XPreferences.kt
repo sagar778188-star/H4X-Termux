@@ -66,6 +66,9 @@ class H4XPreferences(context: Context) {
     private val _personaModeFlow = MutableStateFlow(getPersonaMode())
     val personaModeFlow: StateFlow<String> = _personaModeFlow.asStateFlow()
 
+    private val _aiEngineModeFlow = MutableStateFlow(getAiEngineMode())
+    val aiEngineModeFlow: StateFlow<String> = _aiEngineModeFlow.asStateFlow()
+
     fun getApiKey(): String? = runCatching {
         securePrefs.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
     }.getOrElse {
@@ -256,6 +259,29 @@ class H4XPreferences(context: Context) {
         prefs.edit().putBoolean("a11y_ever_connected", true).apply()
     }
 
+    // ---- Offline Local Qwen GGUF & Hybrid Engine Mode ----
+    fun getAiEngineMode(): String = prefs.getString("ai_engine_mode", "hybrid") ?: "hybrid"
+
+    fun setAiEngineMode(mode: String) {
+        val next = if (mode in setOf("hybrid", "gemini", "qwen_offline")) mode else "hybrid"
+        prefs.edit().putString("ai_engine_mode", next).apply()
+        _aiEngineModeFlow.value = next
+    }
+
+    fun getLocalModelPath(): String =
+        prefs.getString("local_gguf_path", DEFAULT_LOCAL_MODEL_PATH)?.trim().orEmpty()
+            .ifBlank { DEFAULT_LOCAL_MODEL_PATH }
+
+    fun setLocalModelPath(path: String) {
+        prefs.edit().putString("local_gguf_path", path.trim()).apply()
+    }
+
+    fun getLocalModelPort(): Int = prefs.getInt("local_gguf_port", 8080).coerceIn(1024, 65535)
+
+    fun setLocalModelPort(port: Int) {
+        prefs.edit().putInt("local_gguf_port", port.coerceIn(1024, 65535)).apply()
+    }
+
     // ---- Audio noise filter, owner voice lock, persona, call settings ----
     fun getNoiseFilterMode(): String = prefs.getString("noise_filter_mode", "clean") ?: "clean"
 
@@ -334,5 +360,6 @@ class H4XPreferences(context: Context) {
         private const val KEY_FLOATING_OVERLAY = "floating_overlay_enabled"
         private const val KEY_OVERLAY_PROMPT_SHOWN = "overlay_prompt_shown"
         private const val KEY_ACCESSIBILITY_PROMPT_SHOWN = "accessibility_prompt_shown"
+        const val DEFAULT_LOCAL_MODEL_PATH = "/data/data/com.termux/files/home/models/qwen2.5-coder-1.5b-instruct-q5_0.gguf"
     }
 }

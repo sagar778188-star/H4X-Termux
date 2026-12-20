@@ -1004,7 +1004,7 @@ fun HomeScreen(
                 Box(modifier = Modifier.weight(1f)) {
                     if (inputDraft.isEmpty()) {
                         Text(
-                            text = "ask, /img prompt, or paste link...",
+                            text = "ask, /img, /qwen, or link...",
                             style = H4XTypography.bodyLight,
                             color = palette.secondary,
                             maxLines = 1,
@@ -1032,6 +1032,11 @@ fun HomeScreen(
                 }
 
                 if (inputDraft.isBlank()) {
+                    MonoTapLabel(
+                        label = "qwen",
+                        color = palette.secondary,
+                        onClick = { inputDraft = "/qwen " }
+                    )
                     MonoTapLabel(
                         label = "img",
                         color = palette.secondary,

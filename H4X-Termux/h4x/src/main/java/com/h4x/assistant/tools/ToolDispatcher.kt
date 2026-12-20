@@ -32,6 +32,7 @@ class ToolDispatcher(
     private val youTubeAnalyzer = YouTubeAnalyzer(prefs)
     private val webResearch = WebResearchTools(prefs)
     private val imageGenerator = ImageGenerator(context.applicationContext, prefs)
+    private val localQwen = LocalQwenClient(context.applicationContext, prefs)
     private val memoryStore = ConversationMemoryStore.get(context.applicationContext)
     private val executor = Executors.newSingleThreadExecutor()
 
@@ -322,6 +323,29 @@ class ToolDispatcher(
                 rawPrompt = args.str("prompt"),
                 aspectRatio = args.str("aspect_ratio", "1:1")
             )
+            "ask_local_qwen" -> {
+                val q = args.str("prompt").trim()
+                if (q.isEmpty()) {
+                    fail("invalid_arg", "prompt is required.")
+                } else {
+                    val res = localQwen.chatOnce(
+                        "You are Qwen 2.5 Coder running offline on ${prefs.getUserName()}'s phone inside Termux. Help concisely with coding, Termux Linux commands, and authorized defensive security learning.",
+                        q
+                    )
+                    res.fold(
+                        onSuccess = { reply ->
+                            JsonObject().apply {
+                                addProperty("ok", true)
+                                addProperty("model", "qwen2.5-coder-1.5b")
+                                addProperty("reply", reply)
+                            }
+                        },
+                        onFailure = { err ->
+                            fail("local_qwen_unavailable", err.message ?: "Local Qwen server is not running. Set it up in Settings -> offline qwen model.")
+                        }
+                    )
+                }
+            }
             "open_agent" -> {
                 val err = AgentOverlay.open(
                     context = context,
@@ -543,7 +567,7 @@ class ToolDispatcher(
             "set_voice", "set_talk_mode",
             "open_camera", "switch_camera", "record_camera_video", "close_camera",
             "open_agent", "open_note_copy", "write_to_note", "save_note", "copy_agent_code", "close_agent",
-            "inspect_github_repo", "search_web_docs", "analyze_youtube_video", "generate_image",
+            "inspect_github_repo", "search_web_docs", "analyze_youtube_video", "generate_image", "ask_local_qwen",
             "set_alarm", "set_timer", "set_flashlight", "set_volume", "media_control",
             "answer_call", "end_call", "call_contact", "task_done"
         )
@@ -553,7 +577,7 @@ class ToolDispatcher(
             "chat_send_message", "termux_run_command", "termux_type", "open_agent",
             "open_note_copy", "write_to_note", "save_note", "copy_agent_code",
             "remember_fact", "forget_fact", "recall_memory",
-            "open_camera", "switch_camera", "record_camera_video", "close_camera"
+            "open_camera", "switch_camera", "record_camera_video", "close_camera", "ask_local_qwen"
         )
     }
 }
