@@ -768,29 +768,24 @@ fun HomeScreen(
                     )
                 }
             } else {
-                // === HERO VOICE STAGE (clean orb + floating cursive status + waveform, zero boxes) ===
+                // === HERO VOICE STAGE (orb & waveform removed so face stays 100% clear) ===
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onOrbTap
+                        )
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .align(Alignment.Center)
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 44.dp)
                     ) {
-                        H4XOrb(
-                            state = effectiveState,
-                            audioLevel = effectiveAudio,
-                            pulseEnabled = pulseEnabled,
-                            size = if (inSession) 216.dp else 250.dp,
-                            onClick = onOrbTap
-                        )
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
                         Text(
                             text = statusText,
                             style = H4XTypography.titleLight.copy(fontSize = 24.sp),
@@ -811,27 +806,15 @@ fun HomeScreen(
                                 .padding(horizontal = 12.dp, vertical = 4.dp)
                         )
 
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        NeonVoiceWaveform(
-                            state = effectiveState,
-                            audioLevel = effectiveAudio,
-                            accentPrimary = stateAccent,
-                            accentSecondary = palette.accentViolet,
-                            modifier = Modifier
-                                .width(180.dp)
-                                .height(24.dp)
-                        )
-
                         val latestCaption = chatEntries.lastOrNull()
                         if (latestCaption != null) {
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = latestCaption.text,
                                 style = H4XTypography.bodyLight,
                                 color = palette.primary,
                                 textAlign = TextAlign.Center,
-                                maxLines = 3,
+                                maxLines = 4,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .fillMaxWidth(0.92f)
@@ -842,9 +825,9 @@ fun HomeScreen(
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         } else if (!inSession) {
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Tap orb or say \"Hey H4X\"",
+                                text = "Tap screen or say \"Hey H4X\"",
                                 style = H4XTypography.captionMono,
                                 color = palette.primary.copy(alpha = 0.90f),
                                 textAlign = TextAlign.Center
