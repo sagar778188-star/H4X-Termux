@@ -96,6 +96,19 @@ class H4XForegroundService : Service() {
                 updateNotification(taskRunning = running)
                 return START_STICKY
             }
+            ACTION_SHOW_INCOMING_CALL -> {
+                postIncomingCallNotification()
+                return START_STICKY
+            }
+            ACTION_DISMISS_INCOMING_CALL -> {
+                cancelIncomingCallNotification()
+                return START_STICKY
+            }
+            ACTION_DECLINE_CALL -> {
+                cancelIncomingCallNotification()
+                H4XController.getInstance(applicationContext).declineIncomingCall()
+                return START_STICKY
+            }
             ACTION_MUTE_A11Y_ALERTS -> {
                 com.h4x.assistant.data.H4XPreferences(applicationContext).setAccessibilityKeepAlive(false)
                 AccessibilityGuardian.clearNotice(applicationContext)
@@ -206,13 +219,84 @@ class H4XForegroundService : Service() {
             }
             nm.createNotificationChannel(channel)
         }
+        if (nm.getNotificationChannel(CALL_CHANNEL_ID) == null) {
+            val callChannel = NotificationChannel(
+                CALL_CHANNEL_ID,
+                "H4X Calls",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Full-screen incoming voice call alerts for H4X"
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(true)
+            }
+            nm.createNotificationChannel(callChannel)
+        }
+    }
+
+    private fun postIncomingCallNotification() {
+        ensureChannel()
+        val fullScreenIntent = com.h4x.assistant.ui.call.CallActivity.createIntent(this, autoAnswer = false)
+        val fullScreenPending = PendingIntent.getActivity(
+            this,
+            10,
+            fullScreenIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val answerIntent = com.h4x.assistant.ui.call.CallActivity.createIntent(this, autoAnswer = true)
+        val answerPending = PendingIntent.getActivity(
+            this,
+            11,
+            answerIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val declineIntent = Intent(this, H4XForegroundService::class.java).apply {
+            action = ACTION_DECLINE_CALL
+        }
+        val declinePending = PendingIntent.getService(
+            this,
+            12,
+            declineIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(this, CALL_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_h4x_notif)
+            .setContentTitle("H4X")
+            .setContentText("Incoming voice call")
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setContentIntent(fullScreenPending)
+            .setFullScreenIntent(fullScreenPending, true)
+            .addAction(0, "Decline", declinePending)
+            .addAction(0, "Answer", answerPending)
+            .build()
+
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(CALL_NOTIFICATION_ID, notification)
+    }
+
+    private fun cancelIncomingCallNotification() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(CALL_NOTIFICATION_ID)
     }
 
     companion object {
         private const val CHANNEL_ID = "h4x_wake_channel"
+        private const val CALL_CHANNEL_ID = "h4x_call_channel"
         private const val NOTIFICATION_ID = 1001
+        private const val CALL_NOTIFICATION_ID = 1002
         private const val ACTION_STOP_TASK = "com.h4x.assistant.ACTION_STOP_TASK"
         private const val ACTION_UPDATE_TASK = "com.h4x.assistant.ACTION_UPDATE_TASK"
+        private const val ACTION_SHOW_INCOMING_CALL = "com.h4x.assistant.ACTION_SHOW_INCOMING_CALL"
+        private const val ACTION_DISMISS_INCOMING_CALL = "com.h4x.assistant.ACTION_DISMISS_INCOMING_CALL"
+        private const val ACTION_DECLINE_CALL = "com.h4x.assistant.ACTION_DECLINE_CALL"
         const val ACTION_MUTE_A11Y_ALERTS = "com.h4x.assistant.ACTION_MUTE_A11Y_ALERTS"
         private const val EXTRA_TASK_RUNNING = "task_running"
         private const val WATCHDOG_MS = 30_000L
@@ -223,6 +307,67 @@ class H4XForegroundService : Service() {
                 putExtra(EXTRA_TASK_RUNNING, taskRunning)
             }
             runCatching { context.startService(intent) }
+        }
+
+        fun showIncomingCallNotification(context: Context) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel(CALL_CHANNEL_ID) == null) {
+                val callChannel = NotificationChannel(
+                    CALL_CHANNEL_ID,
+                    "H4X Calls",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Full-screen incoming voice call alerts for H4X"
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                    setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(true)
+                }
+                nm.createNotificationChannel(callChannel)
+            }
+            val fullScreenIntent = com.h4x.assistant.ui.call.CallActivity.createIntent(context, autoAnswer = false)
+            val fullScreenPending = PendingIntent.getActivity(
+                context,
+                10,
+                fullScreenIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val answerIntent = com.h4x.assistant.ui.call.CallActivity.createIntent(context, autoAnswer = true)
+            val answerPending = PendingIntent.getActivity(
+                context,
+                11,
+                answerIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val declineIntent = Intent(context, H4XForegroundService::class.java).apply {
+                action = ACTION_DECLINE_CALL
+            }
+            val declinePending = PendingIntent.getService(
+                context,
+                12,
+                declineIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(context, CALL_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_h4x_notif)
+                .setContentTitle("H4X")
+                .setContentText("Incoming voice call")
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setContentIntent(fullScreenPending)
+                .setFullScreenIntent(fullScreenPending, true)
+                .addAction(0, "Decline", declinePending)
+                .addAction(0, "Answer", answerPending)
+                .build()
+            runCatching { nm.notify(CALL_NOTIFICATION_ID, notification) }
+        }
+
+        fun dismissIncomingCallNotification(context: Context) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            runCatching { nm.cancel(CALL_NOTIFICATION_ID) }
         }
     }
 }

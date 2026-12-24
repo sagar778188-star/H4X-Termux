@@ -189,6 +189,23 @@ object H4XIcons {
     }
 
     @Composable
+    fun PhoneAnswer(color: Color, size: Dp = 18.dp, modifier: Modifier = Modifier) {
+        Canvas(modifier = modifier.size(size)) {
+            val s = this.size.minDimension
+            val sw = s * 0.11f
+            val path = Path().apply {
+                moveTo(s * 0.24f, s * 0.22f)
+                lineTo(s * 0.34f, s * 0.34f)
+                quadraticTo(s * 0.36f, s * 0.60f, s * 0.64f, s * 0.66f)
+                lineTo(s * 0.78f, s * 0.76f)
+            }
+            drawPath(path, color, style = Stroke(sw, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawLine(color, Offset(s * 0.24f, s * 0.22f), Offset(s * 0.18f, s * 0.34f), sw, StrokeCap.Round)
+            drawLine(color, Offset(s * 0.78f, s * 0.76f), Offset(s * 0.66f, s * 0.82f), sw, StrokeCap.Round)
+        }
+    }
+
+    @Composable
     fun Send(color: Color, size: Dp = 18.dp, modifier: Modifier = Modifier) {
         Canvas(modifier = modifier.size(size)) {
             val s = this.size.minDimension

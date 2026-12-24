@@ -34,6 +34,8 @@ class H4XController private constructor(context: Context) {
 
     enum class ChatRole { USER, ASSISTANT, TOOL }
 
+    enum class CallUiState { IDLE, INCOMING, ACTIVE }
+
     data class ChatEntry(
         val id: Long,
         val role: ChatRole,
@@ -103,6 +105,12 @@ class H4XController private constructor(context: Context) {
 
     private val _inLiveSession = MutableStateFlow(false)
     val inLiveSession: StateFlow<Boolean> = _inLiveSession.asStateFlow()
+
+    private val _callUiState = MutableStateFlow(CallUiState.IDLE)
+    val callUiState: StateFlow<CallUiState> = _callUiState.asStateFlow()
+
+    private val _callStartedElapsedMs = MutableStateFlow(0L)
+    val callStartedElapsedMs: StateFlow<Long> = _callStartedElapsedMs.asStateFlow()
 
     private val _micMuted = MutableStateFlow(false)
     val micMuted: StateFlow<Boolean> = _micMuted.asStateFlow()
@@ -215,10 +223,127 @@ class H4XController private constructor(context: Context) {
         }
     }
 
+    fun triggerIncomingCall(launchUi: Boolean = true) {
+        micExecutor.execute {
+            if (activeSession != null || _inLiveSession.value) {
+                if (_callUiState.value != CallUiState.ACTIVE) {
+                    _callUiState.value = CallUiState.ACTIVE
+                    if (_callStartedElapsedMs.value <= 0L) {
+                        _callStartedElapsedMs.value = android.os.SystemClock.elapsedRealtime()
+                    }
+                }
+                if (launchUi) {
+                    runCatching {
+                        appContext.startActivity(
+                            com.h4x.assistant.ui.call.CallActivity.createIntent(appContext, autoAnswer = false)
+                        )
+                    }
+                }
+                return@execute
+            }
+
+            if (!hasRecordAudioPermission()) {
+                showTransientError("mic permission needed")
+                return@execute
+            }
+
+            val offlineWanted = prefs.getAiEngineMode() == "qwen_offline" ||
+                (prefs.getApiKey().isNullOrBlank() &&
+                    com.h4x.assistant.tools.LocalQwenClient(appContext, prefs).findModelFile() != null)
+            if (!offlineWanted && prefs.getApiKey().isNullOrBlank()) {
+                showTransientError("add your api key in settings")
+                if (prefs.isWakeWordEnabled()) {
+                    wakeWordEngine.start(
+                        onWakeDetected = { onWakePhraseDetected() },
+                        onError = { err -> showTransientError(err) }
+                    )
+                }
+                return@execute
+            }
+
+            wakeWordEngine.stopSync()
+            _callUiState.value = CallUiState.INCOMING
+            _callStartedElapsedMs.value = 0L
+            H4XForegroundService.showIncomingCallNotification(appContext)
+            if (launchUi) {
+                runCatching {
+                    appContext.startActivity(
+                        com.h4x.assistant.ui.call.CallActivity.createIntent(appContext, autoAnswer = false)
+                    )
+                }
+            }
+        }
+    }
+
+    fun answerIncomingCall() {
+        micExecutor.execute {
+            H4XForegroundService.dismissIncomingCallNotification(appContext)
+            if (activeSession != null) {
+                _callUiState.value = CallUiState.ACTIVE
+                if (_callStartedElapsedMs.value <= 0L) {
+                    _callStartedElapsedMs.value = android.os.SystemClock.elapsedRealtime()
+                }
+                return@execute
+            }
+            if (!hasRecordAudioPermission()) {
+                _callUiState.value = CallUiState.IDLE
+                showTransientError("mic permission needed")
+                return@execute
+            }
+            val offlineWanted = prefs.getAiEngineMode() == "qwen_offline" ||
+                (prefs.getApiKey().isNullOrBlank() &&
+                    com.h4x.assistant.tools.LocalQwenClient(appContext, prefs).findModelFile() != null)
+            if (offlineWanted) {
+                _callUiState.value = CallUiState.ACTIVE
+                _callStartedElapsedMs.value = android.os.SystemClock.elapsedRealtime()
+                stopOfflineTts()
+                startOfflineVoiceTurn()
+                return@execute
+            }
+            if (prefs.getApiKey().isNullOrBlank()) {
+                _callUiState.value = CallUiState.IDLE
+                showTransientError("add your api key in settings")
+                return@execute
+            }
+            wakeWordEngine.stopSync()
+            _callUiState.value = CallUiState.ACTIVE
+            _callStartedElapsedMs.value = android.os.SystemClock.elapsedRealtime()
+            startLiveSessionInternal()
+        }
+    }
+
+    fun declineIncomingCall() {
+        micExecutor.execute {
+            H4XForegroundService.dismissIncomingCallNotification(appContext)
+            _callUiState.value = CallUiState.IDLE
+            _callStartedElapsedMs.value = 0L
+            if (activeSession == null && prefs.isWakeWordEnabled() && hasRecordAudioPermission()) {
+                wakeWordEngine.start(
+                    onWakeDetected = { onWakePhraseDetected() },
+                    onError = { err -> showTransientError(err) }
+                )
+            }
+        }
+    }
+
+    fun endActiveCall() {
+        H4XForegroundService.dismissIncomingCallNotification(appContext)
+        _callUiState.value = CallUiState.IDLE
+        _callStartedElapsedMs.value = 0L
+        endLiveSession()
+    }
+
     fun toggleMicMute() {
         val next = !_micMuted.value
         _micMuted.value = next
         activeSession?.setMicMuted(next)
+        if (activeSession != null) {
+            if (next) {
+                activeSession?.sendUserText("My mic is muted right now. Briefly acknowledge that my mic is muted and wait quietly.")
+            } else {
+                activeSession?.sendSystemHint("[User unmuted microphone — listening again.]")
+            }
+        }
     }
 
     fun toggleEchoGuard() {
@@ -371,6 +496,7 @@ class H4XController private constructor(context: Context) {
 
     fun stopAll() {
         micExecutor.execute {
+            H4XForegroundService.dismissIncomingCallNotification(appContext)
             offlineListenCancelled = true
             stopOfflineTts()
             offlineActive.set(false)
@@ -378,6 +504,8 @@ class H4XController private constructor(context: Context) {
             activeSession = null
             wakeWordEngine.stopSync()
             _inLiveSession.value = false
+            _callUiState.value = CallUiState.IDLE
+            _callStartedElapsedMs.value = 0L
             _micMuted.value = false
             _orbState.value = OrbState.STANDBY
             _audioLevel.value = 0f
@@ -386,28 +514,7 @@ class H4XController private constructor(context: Context) {
     }
 
     private fun onWakePhraseDetected() {
-        micExecutor.execute {
-            wakeWordEngine.stopSync()
-            val offlineWanted = prefs.getAiEngineMode() == "qwen_offline" ||
-                (prefs.getApiKey().isNullOrBlank() &&
-                    com.h4x.assistant.tools.LocalQwenClient(appContext, prefs).findModelFile() != null)
-            if (offlineWanted) {
-                stopOfflineTts()
-                startOfflineVoiceTurn()
-                return@execute
-            }
-            if (prefs.getApiKey().isNullOrBlank()) {
-                showTransientError("add your api key in settings")
-                if (prefs.isWakeWordEnabled() && hasRecordAudioPermission()) {
-                    wakeWordEngine.start(
-                        onWakeDetected = { onWakePhraseDetected() },
-                        onError = { err -> showTransientError(err) }
-                    )
-                }
-                return@execute
-            }
-            startLiveSessionInternal()
-        }
+        triggerIncomingCall(launchUi = true)
     }
 
     private fun startLiveSessionInternal(initialUserText: String? = null) {
@@ -447,8 +554,11 @@ class H4XController private constructor(context: Context) {
 
     private fun handleSessionFinished() {
         micExecutor.execute {
+            H4XForegroundService.dismissIncomingCallNotification(appContext)
             activeSession = null
             _inLiveSession.value = false
+            _callUiState.value = CallUiState.IDLE
+            _callStartedElapsedMs.value = 0L
             _micMuted.value = false
             _orbState.value = OrbState.STANDBY
             _audioLevel.value = 0f
