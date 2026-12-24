@@ -365,7 +365,6 @@ fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
     ) {
         // Ambient Cyberpunk / Jarvis Nebula Backdrop
         if (palette.isDark) {

@@ -55,7 +55,6 @@ fun ApiKeyEntryView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
             .safeDrawingPadding()
             .padding(horizontal = 24.dp, vertical = 12.dp)
     ) {

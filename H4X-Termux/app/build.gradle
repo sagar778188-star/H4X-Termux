@@ -118,7 +118,7 @@ android {
     }
 
     androidResources {
-        noCompress "mdl", "fst", "int", "stats", "dubm", "ie", "mat", "conf"
+        noCompress "mdl", "fst", "int", "stats", "dubm", "ie", "mat", "conf", "mp4"
     }
 
     testOptions {

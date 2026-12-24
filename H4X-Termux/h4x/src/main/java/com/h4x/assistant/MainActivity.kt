@@ -64,6 +64,7 @@ import com.h4x.assistant.ui.settings.VoiceLockScreen
 import com.h4x.assistant.ui.settings.VoicePickerScreen
 import com.h4x.assistant.ui.theme.H4XTheme
 import com.h4x.assistant.ui.theme.H4XTypography
+import com.h4x.assistant.ui.theme.LiveWallpaperBackground
 import com.h4x.assistant.ui.theme.LocalH4XPalette
 
 class MainActivity : ComponentActivity() {
@@ -140,6 +141,13 @@ class MainActivity : ComponentActivity() {
             H4XTheme(isDark = isDarkTheme) {
                 LicenseGate {
                 Box(modifier = Modifier.fillMaxSize()) {
+                    val wallpaperScrimAlpha = when {
+                        route == Route.HOME && isDarkTheme -> 0.44f
+                        route == Route.HOME -> 0.42f
+                        isDarkTheme -> 0.62f
+                        else -> 0.58f
+                    }
+                    LiveWallpaperBackground(scrimAlpha = wallpaperScrimAlpha)
                     AnimatedContent(
                         targetState = route,
                         transitionSpec = {

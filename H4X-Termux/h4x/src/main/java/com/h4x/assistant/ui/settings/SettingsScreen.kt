@@ -145,7 +145,6 @@ fun SettingsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
     ) {
         if (palette.isDark) {
             Box(
