@@ -141,12 +141,7 @@ class MainActivity : ComponentActivity() {
             H4XTheme(isDark = isDarkTheme) {
                 LicenseGate {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    val wallpaperScrimAlpha = when {
-                        route == Route.HOME && isDarkTheme -> 0.44f
-                        route == Route.HOME -> 0.42f
-                        isDarkTheme -> 0.62f
-                        else -> 0.58f
-                    }
+                    val wallpaperScrimAlpha = 0f
                     LiveWallpaperBackground(scrimAlpha = wallpaperScrimAlpha)
                     AnimatedContent(
                         targetState = route,
@@ -473,7 +468,6 @@ private fun PermissionPromptOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background.copy(alpha = 0.88f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -485,55 +479,48 @@ private fun PermissionPromptOverlay(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(22.dp))
-                .background(palette.surface)
-                .border(1.dp, palette.accentCyan.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
                 .padding(22.dp)
         ) {
             Text(
-                text = title.uppercase(),
-                style = H4XTypography.statusMono.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                text = title.replaceFirstChar { it.uppercase() },
+                style = H4XTypography.titleLight,
                 color = palette.accentCyan
             )
             Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = body,
                 style = H4XTypography.bodyLight,
-                color = palette.secondary
+                color = palette.primary
             )
             Spacer(modifier = Modifier.height(22.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "LATER",
-                    style = H4XTypography.captionMono.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                    text = "Later",
+                    style = H4XTypography.bodyMedium,
                     color = palette.secondary,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(palette.surfaceElevated)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = onDismiss
                         )
-                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
                 )
                 Text(
-                    text = "ALLOW",
-                    style = H4XTypography.captionMono.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
-                    color = Color(0xFF030710),
+                    text = "Allow",
+                    style = H4XTypography.bodyMedium,
+                    color = palette.accentCyan,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(palette.accentCyan)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = onAllow
                         )
-                        .padding(horizontal = 18.dp, vertical = 9.dp)
+                        .padding(horizontal = 8.dp, vertical = 6.dp)
                 )
             }
         }

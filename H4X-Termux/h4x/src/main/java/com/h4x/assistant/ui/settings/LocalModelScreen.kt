@@ -306,7 +306,6 @@ private fun InfoCard(title: String, body: String) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(palette.secondary.copy(alpha = 0.09f))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -324,7 +323,6 @@ private fun ModelPill(label: String, selected: Boolean, onClick: () -> Unit) {
         color = if (selected) palette.primary else palette.secondary,
         modifier = Modifier
             .clip(RoundedCornerShape(99.dp))
-            .background(palette.secondary.copy(alpha = if (selected) 0.24f else 0.10f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

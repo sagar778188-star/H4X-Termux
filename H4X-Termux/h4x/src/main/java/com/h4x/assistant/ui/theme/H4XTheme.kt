@@ -9,7 +9,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -25,90 +27,104 @@ data class H4XPalette(
     val secondary: Color,
     val divider: Color,
     val isDark: Boolean,
-    val surface: Color = if (isDark) Color(0xFF0A1120) else Color(0xFFFFFFFF),
-    val surfaceElevated: Color = if (isDark) Color(0xFF111C32) else Color(0xFFEEF3FA),
-    val cardBorder: Color = if (isDark) Color(0xFF1D3557) else Color(0xFFD0DCEB),
+    val surface: Color = Color.Transparent,
+    val surfaceElevated: Color = Color.Transparent,
+    val cardBorder: Color = Color.Transparent,
     val accentCyan: Color = if (isDark) Color(0xFF00E5FF) else Color(0xFF007C91),
-    val accentViolet: Color = if (isDark) Color(0xFF9B5CFF) else Color(0xFF5E3CE0),
-    val accentMagenta: Color = if (isDark) Color(0xFFFF3D81) else Color(0xFFC2185B),
+    val accentViolet: Color = if (isDark) Color(0xFFB388FF) else Color(0xFF5E3CE0),
+    val accentMagenta: Color = if (isDark) Color(0xFFFF6B9D) else Color(0xFFC2185B),
     val success: Color = if (isDark) Color(0xFF00F5A0) else Color(0xFF0B8A55),
-    val warning: Color = if (isDark) Color(0xFFFFB020) else Color(0xFFB45309),
-    val danger: Color = if (isDark) Color(0xFFFF4D6D) else Color(0xFFDC2626)
+    val warning: Color = if (isDark) Color(0xFFFFC857) else Color(0xFFB45309),
+    val danger: Color = if (isDark) Color(0xFFFF5C77) else Color(0xFFDC2626)
 )
 
 val DarkH4XPalette = H4XPalette(
-    background = Color(0xFF04070E),
-    primary = Color(0xFFEAF4FF),
-    secondary = Color(0xFF7B95B5),
-    divider = Color(0xFF192B45),
+    background = Color(0xFF000000),
+    primary = Color(0xFFFFFFFF),
+    secondary = Color(0xFFF0F4FA),
+    divider = Color(0x33FFFFFF),
     isDark = true,
-    surface = Color(0xFF0A1221),
-    surfaceElevated = Color(0xFF101D33),
-    cardBorder = Color(0xFF1E3A5F),
-    accentCyan = Color(0xFF00E5FF),
-    accentViolet = Color(0xFF9B5CFF),
-    accentMagenta = Color(0xFFFF3D81),
-    success = Color(0xFF00F5A0),
-    warning = Color(0xFFFFB020),
-    danger = Color(0xFFFF4D6D)
+    surface = Color.Transparent,
+    surfaceElevated = Color.Transparent,
+    cardBorder = Color.Transparent,
+    accentCyan = Color(0xFF4CF0FF),
+    accentViolet = Color(0xFFC4A1FF),
+    accentMagenta = Color(0xFFFF75A8),
+    success = Color(0xFF4DFFB8),
+    warning = Color(0xFFFFD166),
+    danger = Color(0xFFFF6B81)
 )
 
 val LightH4XPalette = H4XPalette(
-    background = Color(0xFFF3F7FC),
-    primary = Color(0xFF0B1426),
-    secondary = Color(0xFF516682),
-    divider = Color(0xFFD2DFEE),
+    background = Color(0xFFFFFFFF),
+    primary = Color(0xFFFFFFFF),
+    secondary = Color(0xFFF2F5FA),
+    divider = Color(0x33FFFFFF),
     isDark = false,
-    surface = Color(0xFFFFFFFF),
-    surfaceElevated = Color(0xFFE6EEF8),
-    cardBorder = Color(0xFFC7D8EC),
-    accentCyan = Color(0xFF007C91),
-    accentViolet = Color(0xFF5B3FE0),
-    accentMagenta = Color(0xFFC2185B),
-    success = Color(0xFF0B8A55),
-    warning = Color(0xFFB45309),
-    danger = Color(0xFFDC2626)
+    surface = Color.Transparent,
+    surfaceElevated = Color.Transparent,
+    cardBorder = Color.Transparent,
+    accentCyan = Color(0xFF4CF0FF),
+    accentViolet = Color(0xFFC4A1FF),
+    accentMagenta = Color(0xFFFF75A8),
+    success = Color(0xFF4DFFB8),
+    warning = Color(0xFFFFD166),
+    danger = Color(0xFFFF6B81)
 )
 
 val LocalH4XPalette = staticCompositionLocalOf { DarkH4XPalette }
 
+/** Soft shadow keeps floating cursive text crisp over bright & dark wallpaper frames with zero boxes. */
+val TextDropShadow = Shadow(
+    color = Color(0xE0000000),
+    offset = Offset(0f, 2f),
+    blurRadius = 10f
+)
+
 object H4XTypography {
     val bodyLight = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.1.sp
+        fontFamily = FontFamily.Cursive,
+        fontWeight = FontWeight.Medium,
+        fontSize = 19.sp,
+        lineHeight = 25.sp,
+        letterSpacing = 0.2.sp,
+        shadow = TextDropShadow
     )
 
     val bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Medium,
-        fontSize = 15.sp,
-        lineHeight = 21.sp,
-        letterSpacing = 0.1.sp
-    )
-
-    val titleLight = TextStyle(
-        fontFamily = FontFamily.SansSerif,
+        fontFamily = FontFamily.Cursive,
         fontWeight = FontWeight.SemiBold,
         fontSize = 20.sp,
         lineHeight = 26.sp,
-        letterSpacing = 0.3.sp
+        letterSpacing = 0.2.sp,
+        shadow = TextDropShadow
+    )
+
+    val titleLight = TextStyle(
+        fontFamily = FontFamily.Cursive,
+        fontWeight = FontWeight.Bold,
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+        letterSpacing = 0.4.sp,
+        shadow = TextDropShadow
     )
 
     val statusMono = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        letterSpacing = 1.6.sp
+        fontFamily = FontFamily.Cursive,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.3.sp,
+        shadow = TextDropShadow
     )
 
     val captionMono = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Normal,
-        fontSize = 10.sp,
-        letterSpacing = 1.2.sp
+        fontFamily = FontFamily.Cursive,
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.2.sp,
+        shadow = TextDropShadow
     )
 }
 
@@ -124,39 +140,39 @@ fun H4XTheme(
         SideEffect {
             val activity = view.context as? Activity ?: return@SideEffect
             val window = activity.window
-            val bgArgb = palette.background.toArgb()
+            val bgArgb = Color.Transparent.toArgb()
             window.statusBarColor = bgArgb
             window.navigationBarColor = bgArgb
             val controller = WindowCompat.getInsetsController(window, view)
-            controller.isAppearanceLightStatusBars = !isDark
-            controller.isAppearanceLightNavigationBars = !isDark
+            controller.isAppearanceLightStatusBars = false
+            controller.isAppearanceLightNavigationBars = false
         }
     }
 
     val materialColors = if (isDark) {
         darkColorScheme(
             primary = palette.accentCyan,
-            onPrimary = Color(0xFF021018),
-            background = palette.background,
+            onPrimary = Color.White,
+            background = Color.Transparent,
             onBackground = palette.primary,
-            surface = palette.surface,
+            surface = Color.Transparent,
             onSurface = palette.primary,
             secondary = palette.accentViolet,
             onSecondary = Color.White,
-            outline = palette.cardBorder,
+            outline = palette.divider,
             error = palette.danger
         )
     } else {
         lightColorScheme(
             primary = palette.accentCyan,
             onPrimary = Color.White,
-            background = palette.background,
+            background = Color.Transparent,
             onBackground = palette.primary,
-            surface = palette.surface,
+            surface = Color.Transparent,
             onSurface = palette.primary,
             secondary = palette.accentViolet,
             onSecondary = Color.White,
-            outline = palette.cardBorder,
+            outline = palette.divider,
             error = palette.danger
         )
     }

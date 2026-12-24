@@ -360,7 +360,6 @@ private fun VoiceLockPill(
         color = if (selected) palette.primary else palette.secondary,
         modifier = Modifier
             .clip(RoundedCornerShape(99.dp))
-            .background(palette.secondary.copy(alpha = if (selected) 0.24f else 0.10f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

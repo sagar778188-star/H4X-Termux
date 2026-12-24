@@ -74,7 +74,6 @@ fun ApiKeyEntryView(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(palette.secondary.copy(alpha = 0.12f))
                 .padding(horizontal = 14.dp, vertical = 16.dp)
         ) {
             if (draft.isEmpty()) {

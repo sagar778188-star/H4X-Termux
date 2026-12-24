@@ -153,12 +153,14 @@ fun LiveWallpaperBackground(
                 .alpha(videoAlpha)
         )
 
-        // Readability overlay scrim above the wallpaper.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(palette.background.copy(alpha = animatedScrimAlpha))
-        )
+        // Optional overlay scrim (only applied if scrimAlpha > 0).
+        if (animatedScrimAlpha > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(palette.background.copy(alpha = animatedScrimAlpha))
+            )
+        }
     }
 }
 

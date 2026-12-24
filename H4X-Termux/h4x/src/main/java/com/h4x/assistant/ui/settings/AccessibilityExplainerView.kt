@@ -74,7 +74,6 @@ fun AccessibilityExplainerView(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(palette.secondary.copy(alpha = 0.09f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -105,7 +104,6 @@ fun AccessibilityExplainerView(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(palette.secondary.copy(alpha = 0.09f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null

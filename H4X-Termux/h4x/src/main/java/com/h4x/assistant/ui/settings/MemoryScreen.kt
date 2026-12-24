@@ -68,7 +68,6 @@ fun MemoryScreen(onBack: () -> Unit) {
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(palette.secondary.copy(alpha = 0.09f))
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
                 if (draft.isEmpty()) {
@@ -93,7 +92,6 @@ fun MemoryScreen(onBack: () -> Unit) {
                 color = palette.primary,
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
-                    .background(palette.secondary.copy(alpha = 0.20f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
@@ -140,7 +138,6 @@ fun MemoryScreen(onBack: () -> Unit) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(palette.secondary.copy(alpha = 0.09f))
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -183,7 +180,6 @@ fun MemoryScreen(onBack: () -> Unit) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(palette.secondary.copy(alpha = 0.06f))
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -208,7 +204,6 @@ fun MemoryScreen(onBack: () -> Unit) {
                     color = palette.secondary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(99.dp))
-                        .background(palette.secondary.copy(alpha = 0.12f))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null

@@ -92,7 +92,6 @@ fun VoicePickerScreen(
                     color = if (active) palette.primary else palette.secondary,
                     modifier = Modifier
                         .clip(RoundedCornerShape(99.dp))
-                        .background(palette.secondary.copy(alpha = if (active) 0.18f else 0.08f))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
@@ -126,7 +125,6 @@ fun VoicePickerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(palette.secondary.copy(alpha = if (isSelected) 0.14f else 0.09f))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null

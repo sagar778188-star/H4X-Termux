@@ -127,7 +127,6 @@ fun AccountsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(palette.secondary.copy(alpha = if (isActive) 0.16f else 0.09f))
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -218,7 +217,6 @@ fun AccountsScreen(
                         color = if (selected) palette.primary else palette.secondary,
                         modifier = Modifier
                             .clip(RoundedCornerShape(99.dp))
-                            .background(palette.secondary.copy(alpha = if (selected) 0.24f else 0.09f))
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
@@ -298,7 +296,6 @@ private fun ActionRow(label: String, value: String, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(palette.secondary.copy(alpha = 0.09f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -325,7 +322,6 @@ private fun FieldBox(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(palette.secondary.copy(alpha = 0.12f))
             .padding(horizontal = 14.dp, vertical = 14.dp)
     ) {
         if (value.isEmpty()) {

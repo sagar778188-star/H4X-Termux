@@ -103,7 +103,6 @@ fun TermuxSetupView(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(palette.secondary.copy(alpha = 0.09f))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -152,7 +151,6 @@ fun TermuxSetupView(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(palette.secondary.copy(alpha = 0.10f))
                 .padding(14.dp)
         ) {
             Text(
@@ -245,7 +243,6 @@ private fun TermuxStatusRow(label: String, value: String) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(palette.secondary.copy(alpha = 0.09f))
             .padding(horizontal = 16.dp, vertical = 16.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
