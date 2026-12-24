@@ -9,6 +9,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.ServiceConnection;
+import android.graphics.Matrix;
+import android.graphics.SurfaceTexture;
+import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -17,11 +20,14 @@ import android.view.ContextMenu.ContextMenuInfo;
 import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.Surface;
+import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.ListView;
 import android.widget.RelativeLayout;
 import android.widget.Toast;
@@ -175,6 +181,17 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     private float mTerminalToolbarDefaultHeight;
 
+    private ImageView mWallpaperPoster;
+    private TextureView mWallpaperVideo;
+    private MediaPlayer mWallpaperPlayer;
+    private Surface mWallpaperSurface;
+    private boolean mWallpaperPrepared;
+    private boolean mWallpaperActive;
+    private int mWallpaperVideoW = 720;
+    private int mWallpaperVideoH = 1280;
+    private static final float WALLPAPER_ANCHOR_X = 0.62f;
+    private static final float WALLPAPER_ANCHOR_Y = 0.36f;
+
 
     private static final int CONTEXT_MENU_SELECT_URL_ID = 0;
     private static final int CONTEXT_MENU_SHARE_TRANSCRIPT_ID = 1;
@@ -214,6 +231,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         super.onCreate(savedInstanceState);
 
         setContentView(R.layout.activity_termux);
+
+        setupLiveWallpaper();
+        setupH4XTopBar();
 
         // Load termux shared preferences
         // This will also fail if TermuxConstants.TERMUX_PACKAGE_NAME does not equal applicationId
@@ -315,6 +335,13 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         if (mTermuxTerminalViewClient != null)
             mTermuxTerminalViewClient.onResume();
 
+        mWallpaperActive = true;
+        if (mWallpaperPrepared && mWallpaperPlayer != null) {
+            try {
+                if (!mWallpaperPlayer.isPlaying()) mWallpaperPlayer.start();
+            } catch (Exception ignored) {}
+        }
+
         // Check if a crash happened on last run of the app or if a plugin crashed and show a
         // notification with the crash details if it did
         TermuxCrashUtils.notifyAppCrashFromCrashLogFile(this, LOG_TAG);
@@ -323,10 +350,20 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        mWallpaperActive = false;
+        pauseWallpaper();
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
 
         Logger.logDebug(LOG_TAG, "onStop");
+
+        mWallpaperActive = false;
+        pauseWallpaper();
 
         if (mIsInvalidState) return;
 
@@ -349,6 +386,8 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         super.onDestroy();
 
         Logger.logDebug(LOG_TAG, "onDestroy");
+
+        releaseWallpaper();
 
         if (mIsInvalidState) return;
 
@@ -562,6 +601,210 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     }
 
 
+
+    private void setupH4XTopBar() {
+        View sessionsBtn = findViewById(R.id.h4x_termux_btn_sessions);
+        if (sessionsBtn != null) {
+            sessionsBtn.setOnClickListener(v -> {
+                DrawerLayout drawer = getDrawer();
+                if (drawer != null) drawer.openDrawer(Gravity.LEFT);
+            });
+        }
+        View newBtn = findViewById(R.id.h4x_termux_btn_new);
+        if (newBtn != null) {
+            newBtn.setOnClickListener(v -> {
+                if (mTermuxTerminalSessionActivityClient != null) {
+                    mTermuxTerminalSessionActivityClient.addNewSession(false, null);
+                }
+            });
+        }
+        View pasteBtn = findViewById(R.id.h4x_termux_btn_paste);
+        if (pasteBtn != null) {
+            pasteBtn.setOnClickListener(v -> {
+                if (mTermuxTerminalSessionActivityClient != null) {
+                    mTermuxTerminalSessionActivityClient.onPasteTextFromClipboard(null);
+                }
+            });
+        }
+        View keysBtn = findViewById(R.id.h4x_termux_btn_keys);
+        if (keysBtn != null) {
+            keysBtn.setOnClickListener(v -> toggleTerminalToolbar());
+        }
+        View voiceBtn = findViewById(R.id.h4x_termux_btn_voice);
+        if (voiceBtn != null) {
+            voiceBtn.setOnClickListener(v -> {
+                try {
+                    Intent h4xIntent = new Intent();
+                    h4xIntent.setClassName(getPackageName(), "com.h4x.assistant.MainActivity");
+                    startActivity(h4xIntent);
+                } catch (Exception ignored) {}
+            });
+        }
+    }
+
+    private void setupLiveWallpaper() {
+        mWallpaperPoster = findViewById(R.id.termux_wallpaper_poster);
+        mWallpaperVideo = findViewById(R.id.termux_wallpaper_video);
+        if (mWallpaperPoster != null) {
+            mWallpaperPoster.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) ->
+                applyPosterCoverMatrix(r - l, b - t));
+        }
+        if (mWallpaperVideo == null) return;
+        mWallpaperVideo.setOpaque(false);
+        mWallpaperVideo.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+            @Override
+            public void onSurfaceTextureAvailable(@NonNull SurfaceTexture surfaceTexture, int width, int height) {
+                startWallpaperPlayer(surfaceTexture, width, height);
+            }
+
+            @Override
+            public void onSurfaceTextureSizeChanged(@NonNull SurfaceTexture surfaceTexture, int width, int height) {
+                applyVideoCoverMatrix(width, height);
+            }
+
+            @Override
+            public boolean onSurfaceTextureDestroyed(@NonNull SurfaceTexture surfaceTexture) {
+                releaseWallpaper();
+                return true;
+            }
+
+            @Override
+            public void onSurfaceTextureUpdated(@NonNull SurfaceTexture surfaceTexture) {
+                if (mWallpaperVideo != null && mWallpaperVideo.getAlpha() < 1f && mWallpaperPrepared && mWallpaperPlayer != null) {
+                    try {
+                        if (mWallpaperPlayer.isPlaying()) mWallpaperVideo.setAlpha(1f);
+                    } catch (Exception ignored) {}
+                }
+            }
+        });
+    }
+
+    private void startWallpaperPlayer(SurfaceTexture surfaceTexture, int width, int height) {
+        releaseWallpaper();
+        mWallpaperPrepared = false;
+        mWallpaperSurface = new Surface(surfaceTexture);
+        MediaPlayer player = new MediaPlayer();
+        mWallpaperPlayer = player;
+        try {
+            Uri uri = Uri.parse("android.resource://" + getPackageName() + "/" + com.h4x.assistant.R.raw.h4x_wallpaper);
+            player.setDataSource(getApplicationContext(), uri);
+            player.setSurface(mWallpaperSurface);
+            player.setLooping(true);
+            player.setVolume(0f, 0f);
+            player.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT);
+            player.setOnVideoSizeChangedListener((mp, vw, vh) -> {
+                if (vw > 0 && vh > 0) {
+                    mWallpaperVideoW = vw;
+                    mWallpaperVideoH = vh;
+                    if (mWallpaperVideo != null) {
+                        applyVideoCoverMatrix(mWallpaperVideo.getWidth(), mWallpaperVideo.getHeight());
+                    }
+                }
+            });
+            player.setOnInfoListener((mp, what, extra) -> {
+                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && mWallpaperVideo != null) {
+                    mWallpaperVideo.post(() -> {
+                        if (mWallpaperVideo != null) mWallpaperVideo.animate().alpha(1f).setDuration(220).start();
+                    });
+                    return true;
+                }
+                return false;
+            });
+            player.setOnPreparedListener(mp -> {
+                if (mWallpaperPlayer != mp) return;
+                mWallpaperPrepared = true;
+                mp.setVolume(0f, 0f);
+                if (mp.getVideoWidth() > 0 && mp.getVideoHeight() > 0) {
+                    mWallpaperVideoW = mp.getVideoWidth();
+                    mWallpaperVideoH = mp.getVideoHeight();
+                }
+                applyVideoCoverMatrix(width, height);
+                if (mWallpaperActive) {
+                    try {
+                        mp.start();
+                    } catch (Exception e) {
+                        if (mWallpaperVideo != null) mWallpaperVideo.setAlpha(0f);
+                    }
+                }
+            });
+            player.setOnErrorListener((mp, what, extra) -> {
+                if (mWallpaperVideo != null) mWallpaperVideo.setAlpha(0f);
+                return true;
+            });
+            applyVideoCoverMatrix(width, height);
+            player.prepareAsync();
+        } catch (Exception e) {
+            if (mWallpaperVideo != null) mWallpaperVideo.setAlpha(0f);
+            releaseWallpaper();
+        }
+    }
+
+    private void applyPosterCoverMatrix(int viewW, int viewH) {
+        if (mWallpaperPoster == null || viewW <= 0 || viewH <= 0) return;
+        if (mWallpaperPoster.getDrawable() == null) return;
+        int imgW = mWallpaperPoster.getDrawable().getIntrinsicWidth();
+        int imgH = mWallpaperPoster.getDrawable().getIntrinsicHeight();
+        if (imgW <= 0 || imgH <= 0) return;
+        float scale = Math.max((float) viewW / imgW, (float) viewH / imgH);
+        float dx = -Math.max(0f, imgW * scale - viewW) * WALLPAPER_ANCHOR_X;
+        float dy = -Math.max(0f, imgH * scale - viewH) * WALLPAPER_ANCHOR_Y;
+        Matrix m = new Matrix();
+        m.setScale(scale, scale);
+        m.postTranslate(dx, dy);
+        mWallpaperPoster.setImageMatrix(m);
+    }
+
+    private void applyVideoCoverMatrix(int viewW, int viewH) {
+        if (mWallpaperVideo == null || viewW <= 0 || viewH <= 0 || mWallpaperVideoW <= 0 || mWallpaperVideoH <= 0) return;
+        float videoRatio = (float) mWallpaperVideoW / mWallpaperVideoH;
+        float viewRatio = (float) viewW / viewH;
+        float dispW, dispH, sx, sy;
+        if (viewRatio > videoRatio) {
+            dispW = viewW;
+            dispH = viewW / videoRatio;
+            sx = 1f;
+            sy = dispH / viewH;
+        } else {
+            dispW = viewH * videoRatio;
+            dispH = viewH;
+            sx = dispW / viewW;
+            sy = 1f;
+        }
+        float tx = -Math.max(0f, dispW - viewW) * WALLPAPER_ANCHOR_X;
+        float ty = -Math.max(0f, dispH - viewH) * WALLPAPER_ANCHOR_Y;
+        Matrix m = new Matrix();
+        m.setScale(sx, sy);
+        m.postTranslate(tx, ty);
+        mWallpaperVideo.setTransform(m);
+    }
+
+    private void pauseWallpaper() {
+        if (mWallpaperPrepared && mWallpaperPlayer != null) {
+            try {
+                if (mWallpaperPlayer.isPlaying()) mWallpaperPlayer.pause();
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void releaseWallpaper() {
+        mWallpaperPrepared = false;
+        MediaPlayer mp = mWallpaperPlayer;
+        mWallpaperPlayer = null;
+        if (mp != null) {
+            try { mp.setOnPreparedListener(null); } catch (Exception ignored) {}
+            try { mp.setOnErrorListener(null); } catch (Exception ignored) {}
+            try { mp.setOnInfoListener(null); } catch (Exception ignored) {}
+            try { mp.setOnVideoSizeChangedListener(null); } catch (Exception ignored) {}
+            try { mp.setSurface(null); } catch (Exception ignored) {}
+            try { if (mp.isPlaying()) mp.stop(); } catch (Exception ignored) {}
+            try { mp.release(); } catch (Exception ignored) {}
+        }
+        Surface s = mWallpaperSurface;
+        mWallpaperSurface = null;
+        if (s != null) {
+            try { s.release(); } catch (Exception ignored) {}
+        }
+    }
 
     private void setSettingsButtonView() {
         ImageButton settingsButton = findViewById(R.id.settings_button);

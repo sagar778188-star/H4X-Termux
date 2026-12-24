@@ -1021,7 +1021,7 @@ public final class TerminalView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         if (mEmulator == null) {
-            canvas.drawColor(0XFF000000);
+            canvas.drawColor(0x00000000);
         } else {
             // render the terminal view and highlight any selected text
             int[] sel = mDefaultSelectors;
