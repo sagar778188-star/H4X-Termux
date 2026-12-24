@@ -320,7 +320,7 @@ class DirectTools(private val context: Context) {
             enableLoudspeakerForCall()
         }
         return ok(
-            "Answered incoming call on loudspeaker. Note: Android allows H4X to talk/listen through the room loudspeaker when you are nearby, though OS restrictions block direct cellular audio stream injection."
+            "Answered incoming call on loudspeaker. Note: Android allows Sara to talk/listen through the room loudspeaker when you are nearby, though OS restrictions block direct cellular audio stream injection."
         )
     }
 

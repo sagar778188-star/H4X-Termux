@@ -251,7 +251,7 @@ object ToolDeclarations {
             add(
                 decl(
                     "answer_call",
-                    "Answer an incoming ringing phone call on loudspeaker so H4X can interact while you are near the phone.",
+                    "Answer an incoming ringing phone call on loudspeaker so Sara can interact while you are near the phone.",
                     props = mapOf(
                         "speakerphone" to prop("boolean", "Enable loudspeaker after answering (default true)")
                     )
@@ -301,7 +301,7 @@ object ToolDeclarations {
             add(
                 decl(
                     "set_voice",
-                    "Switch H4X's voice to one of the 8 built-in voices.",
+                    "Switch Sara's voice to one of the 8 built-in voices.",
                     props = mapOf(
                         "name" to prop(
                             "string",
@@ -316,7 +316,7 @@ object ToolDeclarations {
             add(
                 decl(
                     "set_talk_mode",
-                    "Switch H4X talk mode between 'public' (funny buddy, safe around others) and 'personal' (playful GF/BF vibe).",
+                    "Switch Sara talk mode between 'public' (funny buddy, safe around others) and 'personal' (playful GF/BF vibe).",
                     props = mapOf(
                         "mode" to prop("string", "Talk mode", listOf("public", "personal"))
                     ),
@@ -327,7 +327,7 @@ object ToolDeclarations {
             add(
                 decl(
                     "open_camera",
-                    "Open the draggable floating live camera window so H4X can see front or back camera video and optionally record.",
+                    "Open the draggable floating live camera window so Sara can see front or back camera video and optionally record.",
                     props = mapOf(
                         "facing" to prop("string", "Camera lens", listOf("back", "front")),
                         "record" to prop("boolean", "Start recording MP4 video right away (default false)")

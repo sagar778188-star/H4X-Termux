@@ -52,7 +52,7 @@ fun NameEntryView(
         Spacer(modifier = Modifier.height(28.dp))
 
         Text(
-            text = "H4X recognizes and calls you by this name.",
+            text = "Sara recognizes and calls you by this name.",
             style = H4XTypography.bodyLight,
             color = palette.secondary
         )

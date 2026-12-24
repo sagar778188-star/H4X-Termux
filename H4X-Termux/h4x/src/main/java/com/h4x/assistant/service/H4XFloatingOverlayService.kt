@@ -132,7 +132,7 @@ class H4XFloatingOverlayService : Service() {
             setTextColor(0xFF38BDF8.toInt())
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            text = "h4x · standby"
+            text = "sara · standby"
         }
 
         val detail = TextView(this).apply {
@@ -342,8 +342,8 @@ class H4XFloatingOverlayService : Service() {
 
                 val statusLabel = when {
                     !snap.activeCmd.isNullOrBlank() -> "termux · \$ ${snap.activeCmd}"
-                    snap.inSession && snap.muted && snap.state == OrbState.LISTENING -> "h4x · muted"
-                    else -> "h4x · ${snap.state.statusLabel()}"
+                    snap.inSession && snap.muted && snap.state == OrbState.LISTENING -> "sara · muted"
+                    else -> "sara · ${snap.state.statusLabel()}"
                 }
                 headerText?.text = statusLabel
                 headerText?.setTextColor(

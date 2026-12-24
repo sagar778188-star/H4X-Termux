@@ -167,7 +167,7 @@ class H4XForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val subtitle = if (taskRunning) "running phone task" else "listening for hey h4x"
+        val subtitle = if (taskRunning) "running phone task" else "listening for hey sara"
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_h4x_notif)
             .setContentTitle(getString(R.string.h4x_app_name))

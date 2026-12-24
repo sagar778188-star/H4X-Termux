@@ -93,7 +93,7 @@ fun VoiceLockScreen(onBack: () -> Unit) {
         }
         recording = true
         voicedCollected = 0
-        status = "speak naturally for 4-5 seconds: \"hey h4x, this is my real voice\""
+        status = "speak naturally for 4-5 seconds: \"hey sara, this is my real voice\""
         val builder = OwnerVoiceGuard.EnrollmentBuilder()
 
         scope.launch {
@@ -212,7 +212,7 @@ fun VoiceLockScreen(onBack: () -> Unit) {
         ) {
             Text(
                 text = if (profile == null) {
-                    "not enrolled yet. record your voice so H4X knows you vs your friends."
+                    "not enrolled yet. record your voice so Sara knows you vs your friends."
                 } else {
                     "enrolled (${profile.voicedFrames} frames · ${profile.pitchMeanHz.toInt()} hz avg pitch)"
                 },

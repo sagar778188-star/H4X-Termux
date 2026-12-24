@@ -161,7 +161,7 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "H4X Control",
+                    text = "Sara Control",
                     style = H4XTypography.statusMono.copy(fontWeight = FontWeight.Bold),
                     color = palette.primary
                 )
@@ -344,7 +344,7 @@ fun SettingsScreen(
                             color = palette.primary
                         )
                         Text(
-                            text = "Hands-free \"Hey H4X\"",
+                            text = "Hands-free \"Hey Sara\"",
                             style = H4XTypography.captionMono,
                             color = palette.secondary.copy(alpha = 0.85f)
                         )

@@ -60,11 +60,11 @@ class VoicePreviewPlayer(
         client.connect(
             apiKey = apiKey,
             voiceName = voiceName,
-            systemInstruction = "You are H4X. Speak concisely and naturally in a clear $gender voice.",
+            systemInstruction = "You are Sara. Speak concisely and naturally in a clear $gender voice.",
             includeTools = false,
             listener = object : GeminiLiveClient.Listener {
                 override fun onSetupComplete() {
-                    client.sendClientUserText("Say only: Hey, I am H4X in my $gender voice.")
+                    client.sendClientUserText("Say only: Hey, I am Sara in my $gender voice.")
                 }
 
                 override fun onAudioChunk(pcmBytes: ByteArray) {

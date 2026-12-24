@@ -405,7 +405,7 @@ fun HomeScreen(
                                 .background(stateAccent)
                         )
                         Text(
-                            text = "H4X",
+                            text = "Sara",
                             style = H4XTypography.titleLight.copy(fontSize = 23.sp),
                             color = palette.primary,
                             maxLines = 1,
@@ -602,7 +602,7 @@ fun HomeScreen(
                         val roleLabel = when {
                             isUser -> "You"
                             isTool -> "Tool"
-                            else -> "H4X"
+                            else -> "Sara"
                         }
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -827,7 +827,7 @@ fun HomeScreen(
                         } else if (!inSession) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "Tap screen or say \"Hey H4X\"",
+                                text = "Tap screen or say \"Hey Sara\"",
                                 style = H4XTypography.captionMono,
                                 color = palette.primary.copy(alpha = 0.90f),
                                 textAlign = TextAlign.Center
@@ -1112,7 +1112,7 @@ fun HomeScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         if (inputDraft.isEmpty()) {
                             Text(
-                                text = "Ask H4X, /img, /qwen or link…",
+                                text = "Ask Sara, /img, /qwen or link…",
                                 style = H4XTypography.bodyLight,
                                 color = palette.primary.copy(alpha = 0.85f),
                                 maxLines = 1,

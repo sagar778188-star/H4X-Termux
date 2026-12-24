@@ -5,22 +5,21 @@ package com.h4x.assistant.data
  */
 object H4XConstants {
     val WAKE_PHRASES: List<String> = listOf(
-        "hey hax",
-        "ok hax",
-        "okay hax",
-        "hax",
-        "hey hacks",
-        "ok hacks",
-        "okay hacks",
-        "hacks",
-        "hey h four x",
-        "ok h four x",
-        "okay h four x",
-        "h four x",
-        "hey h for x",
-        "ok h for x",
-        "okay h for x",
-        "h for x"
+        "hey sara",
+        "ok sara",
+        "okay sara",
+        "hi sara",
+        "hello sara",
+        "sara",
+        "hey sarah",
+        "ok sarah",
+        "okay sarah",
+        "hi sarah",
+        "hello sarah",
+        "sarah",
+        "hey sahara",
+        "ok sahara",
+        "sahara"
     )
 
     const val GEMINI_MODEL = "models/gemini-3.1-flash-live-preview"

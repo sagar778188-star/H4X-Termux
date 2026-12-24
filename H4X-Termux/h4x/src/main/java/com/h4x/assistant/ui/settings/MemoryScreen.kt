@@ -72,7 +72,7 @@ fun MemoryScreen(onBack: () -> Unit) {
             ) {
                 if (draft.isEmpty()) {
                     Text(
-                        text = "add something H4X should remember...",
+                        text = "add something Sara should remember...",
                         style = H4XTypography.statusMono,
                         color = palette.secondary
                     )
@@ -127,7 +127,7 @@ fun MemoryScreen(onBack: () -> Unit) {
 
             if (facts.isEmpty()) {
                 Text(
-                    text = "no saved facts yet. tell H4X \"yaad rakhna ...\" while talking.",
+                    text = "no saved facts yet. tell Sara \"yaad rakhna ...\" while talking.",
                     style = H4XTypography.bodyLight,
                     color = palette.secondary
                 )

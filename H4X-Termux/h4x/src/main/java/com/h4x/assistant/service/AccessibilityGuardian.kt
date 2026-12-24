@@ -122,7 +122,7 @@ object AccessibilityGuardian {
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL_ID) == null) {
-            val ch = NotificationChannel(CHANNEL_ID, "H4X Phone Control Alerts", NotificationManager.IMPORTANCE_LOW).apply {
+            val ch = NotificationChannel(CHANNEL_ID, "Sara Phone Control Alerts", NotificationManager.IMPORTANCE_LOW).apply {
                 setSound(null, null)
                 setShowBadge(false)
             }
@@ -140,14 +140,14 @@ object AccessibilityGuardian {
         )
 
         val bodyText = if (listedButUnbound) {
-            "Tap to toggle H4X off and back on in Accessibility (Realme suspended it)"
+            "Tap to toggle Sara off and back on in Accessibility (Realme suspended it)"
         } else {
             "Tap to turn it back on, or tap Mute alerts"
         }
 
         val n = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_h4x_notif)
-            .setContentTitle("H4X phone control is off")
+            .setContentTitle("Sara phone control is off")
             .setContentText(bodyText)
             .setContentIntent(pending)
             .addAction(0, "Mute alerts", mutePending)

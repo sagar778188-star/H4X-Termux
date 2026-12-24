@@ -614,7 +614,7 @@ class H4XController private constructor(context: Context) {
             _orbState.value = OrbState.THINKING
 
             try {
-                val systemPrompt = "You are H4X offline Qwen coding & Termux voice assistant. " +
+                val systemPrompt = "You are Sara offline Qwen coding & Termux voice assistant. " +
                     "Give concise, accurate code, Linux/Termux CLI solutions, and cybersecurity guidance strictly for authorized testing and learning. " +
                     "Keep spoken explanations short and direct."
                 val res = qwen.chatOnce(systemPrompt, spoken)
@@ -765,7 +765,7 @@ class H4XController private constructor(context: Context) {
                     showTransientError("qwen gguf missing — open settings > offline qwen model")
                     return@execute
                 }
-                val systemPrompt = "You are H4X offline Qwen coding & Termux assistant. " +
+                val systemPrompt = "You are Sara offline Qwen coding & Termux assistant. " +
                     "Give concise, accurate code, Linux/Termux CLI solutions, and cybersecurity guidance strictly for authorized testing and learning. " +
                     "Keep non-code explanations brief."
                 val res = qwen.chatOnce(systemPrompt, qwenPrompt)

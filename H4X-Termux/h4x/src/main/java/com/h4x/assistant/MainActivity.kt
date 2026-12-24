@@ -291,7 +291,7 @@ class MainActivity : ComponentActivity() {
                     if (showBatteryPrompt) {
                         PermissionPromptOverlay(
                             title = "background wake word",
-                            body = "Allow unrestricted battery use so H4X can keep listening for \"hey h4x\" when the screen is off.",
+                            body = "Allow unrestricted battery use so Sara can keep listening for \"hey sara\" when the screen is off.",
                             onAllow = {
                                 controller.prefs.markBatteryPromptShown()
                                 showBatteryPrompt = false
@@ -305,8 +305,8 @@ class MainActivity : ComponentActivity() {
                         )
                     } else if (showOverlayPrompt) {
                         PermissionPromptOverlay(
-                            title = "floating h4x button",
-                            body = "Allow Display over other apps so the floating H4X orb stays accessible above Termux and other apps.",
+                            title = "floating sara button",
+                            body = "Allow Display over other apps so the floating Sara button stays accessible above Termux and other apps.",
                             onAllow = {
                                 controller.prefs.markOverlayPromptShown()
                                 showOverlayPrompt = false
@@ -321,7 +321,7 @@ class MainActivity : ComponentActivity() {
                     } else if (showAccessibilityPrompt) {
                         PermissionPromptOverlay(
                             title = "phone control (accessibility)",
-                            body = "Enable H4X Accessibility to see screens, type text, and send messages. On Android 13-15 APK installs, first tap App Info -> 3 dots -> Allow restricted settings.",
+                            body = "Enable Sara Accessibility to see screens, type text, and send messages. On Android 13-15 APK installs, first tap App Info -> 3 dots -> Allow restricted settings.",
                             onAllow = {
                                 controller.prefs.markAccessibilityPromptShown()
                                 showAccessibilityPrompt = false

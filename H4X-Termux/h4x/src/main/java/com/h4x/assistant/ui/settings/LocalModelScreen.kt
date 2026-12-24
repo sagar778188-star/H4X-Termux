@@ -262,7 +262,7 @@ fun LocalModelScreen(
                                     Result.failure(up.exceptionOrNull()!!)
                                 } else {
                                     client.chatOnce(
-                                        "You are Qwen running offline inside H4X-Termux. Reply concisely.",
+                                        "You are Qwen running offline inside Sara Termux. Reply concisely.",
                                         "Write a 2-line bash command to check open ports on localhost."
                                     )
                                 }

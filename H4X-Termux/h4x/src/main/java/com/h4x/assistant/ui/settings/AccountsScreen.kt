@@ -108,7 +108,7 @@ fun AccountsScreen(
             }
 
             Text(
-                text = "note: direct antigravity/antigem login belongs privately to the antigem app; for zero-key google login in H4X, use gemini cli above or your own oauth client below.",
+                text = "note: direct antigravity/antigem login belongs privately to the antigem app; for zero-key google login in Sara, use gemini cli above or your own oauth client below.",
                 style = H4XTypography.statusMono,
                 color = palette.secondary
             )
