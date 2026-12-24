@@ -319,6 +319,13 @@ class ToolDispatcher(
             }
             "inspect_github_repo" -> webResearch.inspectGitHubRepo(args.str("url_or_query"))
             "search_web_docs" -> webResearch.searchWebDocs(args.str("query"))
+            "trade_check" -> TradingSkill.check(
+                capital = args.double("capital"),
+                entry = args.double("entry_price"),
+                stop = args.double("stop_loss"),
+                target = args.double("target_price"),
+                needMoney = args.bool("borrowed_or_needed_money", false)
+            )
             "generate_image" -> imageGenerator.generate(
                 rawPrompt = args.str("prompt"),
                 aspectRatio = args.str("aspect_ratio", "1:1")
@@ -503,6 +510,11 @@ class ToolDispatcher(
         return if (el.isJsonNull) default else runCatching { el.asFloat }.getOrDefault(default)
     }
 
+    private fun JsonObject.double(key: String, default: Double = 0.0): Double {
+        val el = get(key) ?: return default
+        return if (el.isJsonNull) default else runCatching { el.asDouble }.getOrDefault(default)
+    }
+
     private fun JsonObject.bool(key: String, default: Boolean = false): Boolean {
         val el = get(key) ?: return default
         return if (el.isJsonNull) default else runCatching { el.asBoolean }.getOrDefault(default)
@@ -567,7 +579,7 @@ class ToolDispatcher(
             "set_voice", "set_talk_mode",
             "open_camera", "switch_camera", "record_camera_video", "close_camera",
             "open_agent", "open_note_copy", "write_to_note", "save_note", "copy_agent_code", "close_agent",
-            "inspect_github_repo", "search_web_docs", "analyze_youtube_video", "generate_image", "ask_local_qwen",
+            "inspect_github_repo", "search_web_docs", "analyze_youtube_video", "generate_image", "ask_local_qwen", "trade_check",
             "set_alarm", "set_timer", "set_flashlight", "set_volume", "media_control",
             "answer_call", "end_call", "call_contact", "task_done"
         )

@@ -471,6 +471,21 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "trade_check",
+                    "Risk-check a planned stock buy: says DO_NOT_TRADE or gives the maximum quantity. Does not predict prices.",
+                    props = mapOf(
+                        "capital" to prop("number", "Total trading money in rupees"),
+                        "entry_price" to prop("number", "Planned buy price per share"),
+                        "stop_loss" to prop("number", "Exit price if the trade goes wrong"),
+                        "target_price" to prop("number", "Exit price if the trade goes right"),
+                        "borrowed_or_needed_money" to prop("boolean", "True if the money is a loan or needed for essentials")
+                    ),
+                    required = listOf("capital", "entry_price", "stop_loss", "target_price", "borrowed_or_needed_money")
+                )
+            )
+
+            add(
+                decl(
                     "task_done",
                     "Mark the multi-step phone task complete and reset the step budget.",
                     props = mapOf("summary" to prop("string", "Short plain-English summary")),

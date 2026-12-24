@@ -28,3 +28,13 @@ Changes: h4x/ module (H4X ka code), TermuxBridge ab in-app Termux pehchanta hai,
 - Notes screen (Settings > notes) for everything saved.
 - Accounts & agents (Settings > accounts & agents): Sign in with Google (browser opens, you pick the account, it returns to H4X), several accounts with switch / sign out, and a coding-agent picker (gemini / codex-openai / claude). Gemini uses the active Google account, falling back to the API key.
 - Google sign-in needs your own OAuth client: Google Cloud Console > Credentials > OAuth client ID > type "Desktop app". Paste its id and secret in Accounts.
+
+## v0.138.0 changes
+- Complete **Cyberpunk / Jarvis Neon Dark** UI overhaul:
+  - Glowing Arc-Reactor + 3D Fibonacci particle orb with rotating HUD telemetry rings, state-reactive color morphing (cyan / emerald / violet / magenta / amber), and expanding audio shockwaves.
+  - Ambient nebula & faint HUD grid backdrop with crisp corner reticles.
+  - New lightweight native Canvas icon library (`H4XIcons`) — zero extra APK bloat.
+  - Redesigned `HomeScreen` with glass top HUD bar, live reactive equalizer waveform, glowing state pill, rounded glass chat bubbles, floating call control dock, neon gradient send capsule, and upgraded Termux Liquid Glass terminal sheet.
+  - Redesigned `SettingsScreen` with hero status card, version badge, live API/Termux/Phone status chips, grouped neon glass cards with tinted icon badges, and animated neon pill toggles.
+  - Upgraded `PermissionPromptOverlay` to match the neon glass aesthetic.
+- Merged `TradingSkill` (`trade_check` stock buy risk-check tool) from uploaded source into v0.138.0 without losing any v0.137.0 features.

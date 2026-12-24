@@ -20,6 +20,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -476,16 +477,17 @@ private fun PermissionPromptOverlay(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(if (palette.isDark) Color(0xFF121922) else Color(0xFFF1F4F8))
+                .clip(RoundedCornerShape(22.dp))
+                .background(palette.surface)
+                .border(1.dp, palette.accentCyan.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
                 .padding(22.dp)
         ) {
             Text(
-                text = title,
-                style = H4XTypography.statusMono,
-                color = palette.primary
+                text = title.uppercase(),
+                style = H4XTypography.statusMono.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                color = palette.accentCyan
             )
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = body,
                 style = H4XTypography.bodyLight,
@@ -494,31 +496,36 @@ private fun PermissionPromptOverlay(
             Spacer(modifier = Modifier.height(22.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "later",
-                    style = H4XTypography.statusMono,
+                    text = "LATER",
+                    style = H4XTypography.captionMono.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
                     color = palette.secondary,
                     modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(palette.surfaceElevated)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = onDismiss
                         )
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 16.dp, vertical = 9.dp)
                 )
                 Text(
-                    text = "allow",
-                    style = H4XTypography.statusMono,
-                    color = palette.primary,
+                    text = "ALLOW",
+                    style = H4XTypography.captionMono.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                    color = Color(0xFF030710),
                     modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(palette.accentCyan)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
                             onClick = onAllow
                         )
-                        .padding(start = 12.dp, top = 6.dp, bottom = 6.dp)
+                        .padding(horizontal = 18.dp, vertical = 9.dp)
                 )
             }
         }
