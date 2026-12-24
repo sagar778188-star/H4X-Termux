@@ -1,0 +1,41 @@
+name: Publish APK Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Build workflow run ID'
+        required: true
+        type: string
+      tag_name:
+        description: 'Release tag (e.g. v0.138.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built APK artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          gh run download "${{ inputs.run_id }}" --repo "${{ github.repository }}" -n H4X-Termux-debug-universal -D dist
+          ls -lh dist
+
+      - name: Create GitHub Release and upload APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK_FILE=$(ls dist/*universal*.apk | head -n 1)
+          gh release delete "${{ inputs.tag_name }}" --repo "${{ github.repository }}" --yes 2>/dev/null || true
+          gh release create "${{ inputs.tag_name }}" "$APK_FILE" \
+            --repo "${{ github.repository }}" \
+            --title "H4X-Termux ${{ inputs.tag_name }}" \
+            --notes "H4X-Termux ${{ inputs.tag_name }} universal debug APK (Cyberpunk / Jarvis Neon Dark UI + TradingSkill merged)." \
+            --latest
