@@ -556,6 +556,7 @@ class ScreenInspector(private val context: Context) {
     fun chatSendAndWait(
         text: String,
         waitForReplySeconds: Int,
+        userConfirmed: Boolean = false,
         isCancelled: () -> Boolean,
         onScreenshot: ((ByteArray) -> Unit)? = null
     ): JsonObject {
@@ -572,6 +573,14 @@ class ScreenInspector(private val context: Context) {
 
         if (BlockedApps.isBlockedAppOrPackage(initial.packageName, initial.appName)) {
             return errorJson("blocked_app", "Sensitive financial or credential app is blocked.")
+        }
+
+        if (!userConfirmed) {
+            val chatTarget = initial.title.ifBlank { initial.appName }
+            return errorJson(
+                "needs_confirmation",
+                "Before sending to '$chatTarget', read out the contact name ('$chatTarget') and message ('$message') to the user and wait for explicit 'yes', then call with user_confirmed=true."
+            )
         }
 
         val metrics = context.resources.displayMetrics

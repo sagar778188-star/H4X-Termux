@@ -77,6 +77,13 @@ object BlockedApps {
     private val RISKY_TAP_LABELS = listOf(
         "confirm payment",
         "place order",
+        "change password",
+        "reset password",
+        "delete account",
+        "clear data",
+        "send money",
+        "pay now",
+        "uninstall",
         "checkout",
         "purchase",
         "transfer",
@@ -89,7 +96,8 @@ object BlockedApps {
         "pay",
         "buy",
         "order",
-        "book"
+        "book",
+        "upi"
     )
 
     fun isBlockedAppOrPackage(packageName: String?, appName: String? = null): Boolean {

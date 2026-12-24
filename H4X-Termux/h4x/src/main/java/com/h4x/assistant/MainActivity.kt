@@ -126,6 +126,8 @@ class MainActivity : ComponentActivity() {
             val chatEntries by controller.chatEntries.collectAsState()
             val transientError by controller.transientError.collectAsState()
             val speakerVerdict by controller.speakerVerdict.collectAsState()
+            val phoneTaskRunning by controller.phoneTaskRunning.collectAsState()
+            val actionLog by controller.actionLog.collectAsState()
 
             var route by remember { mutableStateOf(Route.HOME) }
 
@@ -165,6 +167,9 @@ class MainActivity : ComponentActivity() {
                                 chatEntries = chatEntries,
                                 transientError = transientError,
                                 speakerVerdict = speakerVerdict,
+                                phoneTaskRunning = phoneTaskRunning,
+                                actionLog = actionLog,
+                                onStopTask = { controller.cancelActiveTask() },
                                 onOrbTap = { controller.toggleManualSession() },
                                 onEndSession = { controller.endLiveSession() },
                                 onToggleMute = { controller.toggleMicMute() },

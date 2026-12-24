@@ -124,6 +124,9 @@ fun HomeScreen(
     chatEntries: List<H4XController.ChatEntry>,
     transientError: String?,
     speakerVerdict: OwnerVoiceGuard.SpeakerVerdict = OwnerVoiceGuard.SpeakerVerdict.UNENROLLED,
+    phoneTaskRunning: Boolean = false,
+    actionLog: List<com.h4x.assistant.tools.ToolDispatcher.AuditEntry> = emptyList(),
+    onStopTask: () -> Unit = {},
     onOrbTap: () -> Unit,
     onEndSession: () -> Unit,
     onToggleMute: () -> Unit,
@@ -147,6 +150,7 @@ fun HomeScreen(
     var pulseEnabled by remember { mutableStateOf(true) }
     var transcriptExpanded by remember { mutableStateOf(false) }
     var glassTerminalOpen by remember { mutableStateOf(false) }
+    var actionLogOpen by remember { mutableStateOf(false) }
     var inputDraft by remember { mutableStateOf("") }
 
     var glassField by remember { mutableStateOf(TextFieldValue("")) }
@@ -423,6 +427,22 @@ fun HomeScreen(
                                 size = 18.dp
                             )
                         }
+                    }
+
+                    if (phoneTaskRunning) {
+                        FloatingTextButton(
+                            label = "Stop",
+                            color = palette.danger,
+                            onClick = onStopTask
+                        )
+                    }
+
+                    if (!glassTerminalOpen && actionLog.isNotEmpty()) {
+                        FloatingTextButton(
+                            label = if (actionLogOpen) "Close" else "Log",
+                            color = if (actionLogOpen) palette.accentCyan else palette.primary,
+                            onClick = { actionLogOpen = !actionLogOpen }
+                        )
                     }
 
                     if (!glassTerminalOpen && !inSession && chatEntries.isNotEmpty()) {
@@ -931,6 +951,45 @@ fun HomeScreen(
                                 ) { pulseEnabled = !pulseEnabled }
                                 .padding(start = 10.dp, top = 4.dp, bottom = 4.dp)
                         )
+                    }
+                }
+            }
+
+            // === ACTION LOG (box-free floating list of recent actions, no secrets) ===
+            if (actionLogOpen && !glassTerminalOpen) {
+                val timeFmt = remember { java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()) }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .padding(vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "Action Log",
+                        style = H4XTypography.captionMono.copy(fontWeight = FontWeight.Bold),
+                        color = palette.accentCyan
+                    )
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    ) {
+                        items(actionLog.reversed()) { entry ->
+                            val ts = timeFmt.format(java.util.Date(entry.timestampMs))
+                            Text(
+                                text = "$ts · ${entry.tool} · ${entry.detail.ifBlank { if (entry.ok) "ok" else "failed" }}",
+                                style = TextStyle(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    shadow = TextDropShadow
+                                ),
+                                color = if (entry.ok) palette.success else palette.danger,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

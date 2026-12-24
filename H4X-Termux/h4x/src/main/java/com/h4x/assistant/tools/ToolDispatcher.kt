@@ -24,7 +24,15 @@ class ToolDispatcher(
     private val onToolSummary: ((tool: String, summary: String) -> Unit)? = null
 ) {
 
-    data class AuditEntry(val timestampMs: Long, val tool: String, val ok: Boolean)
+    data class AuditEntry(
+        val timestampMs: Long,
+        val tool: String,
+        val ok: Boolean,
+        val detail: String = ""
+    )
+
+    @Volatile
+    var onAuditUpdated: ((List<AuditEntry>) -> Unit)? = null
 
     private val screenInspector = ScreenInspector(context.applicationContext)
     private val directTools = DirectTools(context.applicationContext)
@@ -57,8 +65,9 @@ class ToolDispatcher(
         repeatCount = 0
     }
 
-    /** Resets per-turn step budget cleanly on every new user turn so long calls never lock up. */
+    /** Resets per-turn step budget and cancel flag cleanly on every new user turn so long calls never lock up. */
     fun resetTurnStepBudget() {
+        cancelled.set(false)
         stepsUsed = 0
         lastActionSignature = ""
         repeatCount = 0
@@ -74,8 +83,9 @@ class ToolDispatcher(
 
     fun isPhoneTaskTool(name: String): Boolean {
         return name in setOf(
-            "inspect_screen", "tap", "tap_at", "swipe_screen", "type_text", "scroll",
-            "press_key", "wait", "open_app", "open_url", "call_contact",
+            "read_screen", "inspect_screen", "tap", "tap_at", "swipe", "swipe_screen",
+            "type_text", "scroll", "back", "home", "press_key", "wait",
+            "open_app", "open_url", "call_contact",
             "termux_run_command", "termux_type", "chat_send_message"
         )
     }
@@ -121,18 +131,48 @@ class ToolDispatcher(
             stepsUsed++
         }
 
-        val future = executor.submit(Callable { executeTool(name, args) })
-        val result = try {
-            future.get(TOOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        } catch (_: TimeoutException) {
-            future.cancel(true)
-            fail("timeout", "Tool '$name' timed out after $TOOL_TIMEOUT_SECONDS seconds.")
-        } catch (t: Throwable) {
-            fail("tool_error", t.message ?: "Tool execution failed.")
+        val isRetryableAction = name in RETRYABLE_SCREEN_TOOLS
+        val maxAttempts = if (isRetryableAction) 3 else 1
+        var attempt = 0
+        var result = fail("tool_error", "Tool did not run.")
+        while (attempt < maxAttempts) {
+            if (cancelled.get()) {
+                result = fail("cancelled", "Stopped by user.")
+                break
+            }
+            attempt++
+            val future = executor.submit(Callable { executeTool(name, args) })
+            result = try {
+                future.get(TOOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            } catch (_: TimeoutException) {
+                future.cancel(true)
+                fail("timeout", "Tool '$name' timed out after $TOOL_TIMEOUT_SECONDS seconds.")
+            } catch (t: Throwable) {
+                fail("tool_error", t.message ?: "Tool execution failed.")
+            }
+
+            val ok = result.get("ok")?.asBoolean == true
+            val errCode = result.get("error")?.asString.orEmpty()
+            if (ok || errCode in NON_RETRYABLE_ERRORS || attempt >= maxAttempts) {
+                if (!ok && isRetryableAction && errCode !in NON_RETRYABLE_ERRORS) {
+                    val stoppedWhere = args.str("label").ifBlank {
+                        args.str("app_name").ifBlank { name }
+                    }
+                    result.addProperty("attempts", attempt)
+                    result.addProperty("stopped_at", "$name ($stoppedWhere)")
+                    val prevHint = result.get("hint")?.asString.orEmpty()
+                    result.addProperty(
+                        "hint",
+                        "$prevHint Failed after ${attempt - 1} retries — stopped at $name ($stoppedWhere). Tell the user clearly where you stopped."
+                    )
+                }
+                break
+            }
+            Thread.sleep(280L)
         }
 
         emitToolSummary(name, result)
-        return recordAndReturn(name, result)
+        return recordAndReturn(name, result, safeDetailForAudit(name, args, result))
     }
 
     fun getAuditSnapshot(): List<AuditEntry> = synchronized(auditLog) { auditLog.toList() }
@@ -140,7 +180,7 @@ class ToolDispatcher(
     private fun executeTool(name: String, args: JsonObject): JsonObject {
         val imageCb = onScreenImageCaptured
         return when (name) {
-            "inspect_screen" -> screenInspector.inspect(imageCb)
+            "read_screen", "inspect_screen" -> screenInspector.inspect(imageCb)
             "tap" -> screenInspector.tap(
                 number = args.int("number"),
                 label = args.str("label"),
@@ -154,7 +194,7 @@ class ToolDispatcher(
                 userConfirmed = args.bool("user_confirmed", false),
                 onScreenshot = imageCb
             )
-            "swipe_screen" -> screenInspector.swipeScreen(
+            "swipe", "swipe_screen" -> screenInspector.swipeScreen(
                 startXPercent = args.float("start_x_percent", 50f),
                 startYPercent = args.float("start_y_percent", 70f),
                 endXPercent = args.float("end_x_percent", 50f),
@@ -162,9 +202,12 @@ class ToolDispatcher(
                 durationMs = args.long("duration_ms", 280L),
                 onScreenshot = imageCb
             )
+            "back" -> screenInspector.pressKey("back")
+            "home" -> screenInspector.pressKey("home")
             "chat_send_message" -> screenInspector.chatSendAndWait(
                 text = args.str("text"),
-                waitForReplySeconds = args.int("wait_for_reply_seconds", 8),
+                waitForReplySeconds = args.int("wait_for_reply_seconds", 0),
+                userConfirmed = args.bool("user_confirmed", false),
                 isCancelled = { cancelled.get() },
                 onScreenshot = imageCb
             )
@@ -463,15 +506,44 @@ class ToolDispatcher(
         }
     }
 
-    private fun recordAndReturn(tool: String, result: JsonObject): JsonObject {
+    private fun recordAndReturn(tool: String, result: JsonObject, detail: String = ""): JsonObject {
         val ok = result.get("ok")?.asBoolean ?: false
+        val err = result.get("error")?.asString.orEmpty()
+        val finalDetail = when {
+            detail.isNotBlank() -> detail
+            !ok && err.isNotBlank() -> err
+            ok -> "ok"
+            else -> "failed"
+        }
+        val snapshot: List<AuditEntry>
         synchronized(auditLog) {
             if (auditLog.size >= MAX_AUDIT_ENTRIES) {
                 auditLog.removeFirst()
             }
-            auditLog.addLast(AuditEntry(System.currentTimeMillis(), tool, ok))
+            auditLog.addLast(AuditEntry(System.currentTimeMillis(), tool, ok, finalDetail))
+            snapshot = auditLog.toList()
         }
+        onAuditUpdated?.invoke(snapshot)
         return result
+    }
+
+    private fun safeDetailForAudit(name: String, args: JsonObject, result: JsonObject): String {
+        // Never log typed text, passwords, PINs, OTPs, or message contents in the action log.
+        val ok = result.get("ok")?.asBoolean == true
+        val err = result.get("error")?.asString.orEmpty()
+        if (!ok && err.isNotBlank()) return err
+        return when (name) {
+            "open_app" -> args.str("app_name").take(24).ifBlank { "opened" }
+            "tap" -> args.str("label").take(24).ifBlank { "#${args.int("number")}" }
+            "tap_at" -> "${args.int("x_percent")}%,${args.int("y_percent")}%"
+            "type_text" -> "typed into ${args.str("label").take(18).ifBlank { "field" }}"
+            "scroll" -> args.str("direction", "down")
+            "swipe", "swipe_screen" -> "swipe"
+            "read_screen", "inspect_screen" -> result.get("app_name")?.asString?.take(20).orEmpty().ifBlank { "read" }
+            "back", "home" -> name
+            "chat_send_message" -> if (ok) "sent" else err
+            else -> if (ok) "ok" else "failed"
+        }
     }
 
     private fun buildRepeatSignature(name: String, args: JsonObject): String {
@@ -583,9 +655,15 @@ class ToolDispatcher(
             "set_alarm", "set_timer", "set_flashlight", "set_volume", "media_control",
             "answer_call", "end_call", "call_contact", "task_done"
         )
+        private val RETRYABLE_SCREEN_TOOLS = setOf(
+            "tap", "tap_at", "type_text", "scroll", "swipe", "swipe_screen", "back", "home", "press_key", "open_app"
+        )
+        private val NON_RETRYABLE_ERRORS = setOf(
+            "needs_confirmation", "blocked_app", "blocked_text", "owner_voice_locked", "cancelled", "accessibility_disabled"
+        )
         private val PROTECTED_TOOLS = setOf(
-            "inspect_screen", "tap", "tap_at", "swipe_screen", "type_text", "scroll",
-            "press_key", "open_app", "open_url", "call_contact", "answer_call", "end_call",
+            "read_screen", "inspect_screen", "tap", "tap_at", "swipe", "swipe_screen", "type_text", "scroll",
+            "back", "home", "press_key", "open_app", "open_url", "call_contact", "answer_call", "end_call",
             "chat_send_message", "termux_run_command", "termux_type", "open_agent",
             "open_note_copy", "write_to_note", "save_note", "copy_agent_code",
             "remember_fact", "forget_fact", "recall_memory",

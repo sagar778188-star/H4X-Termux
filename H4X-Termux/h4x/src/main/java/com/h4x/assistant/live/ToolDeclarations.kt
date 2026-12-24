@@ -12,8 +12,15 @@ object ToolDeclarations {
         return JsonArray().apply {
             add(
                 decl(
+                    "read_screen",
+                    "Read the current screen using the accessibility node tree (preferred). Returns labeled elements, screen title, app name, and optional screenshot fallback coordinates."
+                )
+            )
+
+            add(
+                decl(
                     "inspect_screen",
-                    "See the live screen screenshot AND inspect labeled interactive elements with screen dimensions."
+                    "Alias of read_screen: inspect labeled interactive elements from the accessibility node tree plus a screenshot fallback."
                 )
             )
 
@@ -62,11 +69,41 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "swipe",
+                    "Swipe between two screen percentage coordinates (0..100).",
+                    props = mapOf(
+                        "start_x_percent" to prop("integer", "Start X 0..100"),
+                        "start_y_percent" to prop("integer", "Start Y 0..100"),
+                        "end_x_percent" to prop("integer", "End X 0..100"),
+                        "end_y_percent" to prop("integer", "End Y 0..100"),
+                        "duration_ms" to prop("integer", "Swipe duration in ms (120..1200)")
+                    ),
+                    required = listOf("start_x_percent", "start_y_percent", "end_x_percent", "end_y_percent")
+                )
+            )
+
+            add(
+                decl(
+                    "back",
+                    "Press the Android Back button to return to the previous screen."
+                )
+            )
+
+            add(
+                decl(
+                    "home",
+                    "Press the Android Home button to go to the launcher screen."
+                )
+            )
+
+            add(
+                decl(
                     "chat_send_message",
-                    "Send a reply directly in the open Instagram or messaging chat and wait briefly for an incoming reply.",
+                    "Send a reply directly in the open WhatsApp/Instagram chat. MUST pass user_confirmed=true ONLY after reading out the contact name and message and receiving the user's explicit 'yes'.",
                     props = mapOf(
                         "text" to prop("string", "Reply text to send in the open chat"),
-                        "wait_for_reply_seconds" to prop("integer", "Seconds to wait for their next reply (0..12, default 8)")
+                        "wait_for_reply_seconds" to prop("integer", "Seconds to wait for their next reply (0..12, default 0)"),
+                        "user_confirmed" to prop("boolean", "True ONLY after the user explicitly says yes to the contact name and message")
                     ),
                     required = listOf("text")
                 )

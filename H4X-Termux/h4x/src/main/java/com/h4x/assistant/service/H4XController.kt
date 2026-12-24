@@ -91,6 +91,15 @@ class H4XController private constructor(context: Context) {
     private val _phoneTaskRunning = MutableStateFlow(false)
     val phoneTaskRunning: StateFlow<Boolean> = _phoneTaskRunning.asStateFlow()
 
+    private val _actionLog = MutableStateFlow<List<com.h4x.assistant.tools.ToolDispatcher.AuditEntry>>(emptyList())
+    val actionLog: StateFlow<List<com.h4x.assistant.tools.ToolDispatcher.AuditEntry>> = _actionLog.asStateFlow()
+
+    init {
+        toolDispatcher.onAuditUpdated = { entries ->
+            _actionLog.value = entries
+        }
+    }
+
     private val _inLiveSession = MutableStateFlow(false)
     val inLiveSession: StateFlow<Boolean> = _inLiveSession.asStateFlow()
 
@@ -356,6 +365,7 @@ class H4XController private constructor(context: Context) {
         toolDispatcher.cancel()
         _phoneTaskRunning.value = false
         H4XForegroundService.updateNotificationState(appContext, taskRunning = false)
+        showTransientError("stopped by user")
     }
 
     fun stopAll() {
