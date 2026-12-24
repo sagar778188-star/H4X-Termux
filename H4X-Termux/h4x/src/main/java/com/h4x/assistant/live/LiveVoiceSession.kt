@@ -93,6 +93,10 @@ class LiveVoiceSession(
     @Volatile
     private var bargeInActiveUntilMs: Long = 0L
     @Volatile
+    private var postInterruptSilenceUntilMs: Long = 0L
+    @Volatile
+    private var lastBargeInTriggerMs: Long = 0L
+    @Volatile
     private var bargeInSpeechFrames: Int = 0
     @Volatile
     private var reconnectCount = 0
@@ -211,21 +215,34 @@ class LiveVoiceSession(
                     return@start
                 }
 
-                // Real-time BARGE-IN: when Sara is speaking and a user talks clearly,
-                // cut playback immediately and listen calmly instead of talking over them.
                 val now = SystemClock.elapsedRealtime()
                 val playing = pcmPlayer.isPlaying()
-                if (playing) {
-                    val headset = audioRouter.isExternalHeadsetConnected()
-                    val bargeThreshold = if (headset) {
-                        0.055f
+                val headset = audioRouter.isExternalHeadsetConnected()
+
+                // Strict echo-proof barge-in:
+                // - On headset (zero speaker bleed): responsive 120 ms voice interrupt.
+                // - On loudspeaker (Echo Guard ON): require loud, sustained close-mic human
+                //   speech (> lastSpeakerLevel * 1.15 for 360 ms) so Sara's OWN voice,
+                //   notification chimes, and background room noise NEVER trigger self-echo!
+                if (playing && now - lastBargeInTriggerMs >= BARGE_IN_COOLDOWN_MS) {
+                    val requiredLevel = if (headset) {
+                        BARGE_IN_HEADSET_LEVEL
                     } else {
-                        maxOf(BARGE_IN_MIN_LEVEL, lastSpeakerLevel * BARGE_IN_SPEAKER_RATIO)
+                        maxOf(BARGE_IN_SPEAKER_MIN_LEVEL, lastSpeakerLevel * BARGE_IN_SPEAKER_RATIO)
                     }
-                    if (level >= bargeThreshold) {
+                    val requiredFrames = if (headset) {
+                        BARGE_IN_HEADSET_FRAMES
+                    } else {
+                        BARGE_IN_SPEAKER_FRAMES
+                    }
+                    if (level >= requiredLevel) {
                         bargeInSpeechFrames++
-                        if (bargeInSpeechFrames >= BARGE_IN_CONFIRM_FRAMES) {
+                        if (bargeInSpeechFrames >= requiredFrames) {
                             bargeInSpeechFrames = 0
+                            lastBargeInTriggerMs = now
+                            // Mute 160 ms right after cutting playback so residual room reverb dies out
+                            // and Gemini NEVER hears Sara's own cut-off syllable!
+                            postInterruptSilenceUntilMs = now + POST_INTERRUPT_MUTE_MS
                             bargeInActiveUntilMs = now + BARGE_IN_HOLD_MS
                             pcmPlayer.interrupt()
                             toolDispatcher.resetTurnStepBudget()
@@ -239,11 +256,14 @@ class LiveVoiceSession(
                     } else {
                         bargeInSpeechFrames = 0
                     }
-                } else {
+                } else if (!playing) {
                     bargeInSpeechFrames = 0
                 }
 
                 if (isEchoBlocked()) {
+                    if (currentState == OrbState.LISTENING || currentState == OrbState.CONNECTING) {
+                        onAudioLevel(0f)
+                    }
                     return@start
                 }
                 if (level > SPEECH_ACTIVITY_THRESHOLD) {
@@ -338,10 +358,12 @@ class LiveVoiceSession(
     }
 
     private fun isEchoBlocked(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        // Always mute briefly right after an interrupt so Sara's own room reverb never echoes back.
+        if (now < postInterruptSilenceUntilMs) return true
         if (!prefs.isEchoGuardEnabled()) return false
         if (audioRouter.isExternalHeadsetConnected()) return false
-        // Never mute mic while the user is actively interrupting Sara!
-        if (SystemClock.elapsedRealtime() < bargeInActiveUntilMs) return false
+        if (now < bargeInActiveUntilMs) return false
         return pcmPlayer.isWithinEchoGuardWindow(ECHO_TAIL_MS)
     }
 
@@ -680,12 +702,16 @@ class LiveVoiceSession(
     companion object {
         private const val SILENCE_TIMEOUT_MS = Long.MAX_VALUE // never auto-stop on silence
         private const val SETUP_TIMEOUT_MS = 18_000L
-        private const val SPEECH_ACTIVITY_THRESHOLD = 0.05f
-        private const val ECHO_TAIL_MS = 120L
-        private const val BARGE_IN_MIN_LEVEL = 0.085f
-        private const val BARGE_IN_SPEAKER_RATIO = 0.42f
-        private const val BARGE_IN_CONFIRM_FRAMES = 3 // ~60 ms continuous speech cuts Sara off immediately
-        private const val BARGE_IN_HOLD_MS = 2_600L
+        private const val SPEECH_ACTIVITY_THRESHOLD = 0.08f
+        private const val ECHO_TAIL_MS = 380L
+        private const val POST_INTERRUPT_MUTE_MS = 160L
+        private const val BARGE_IN_COOLDOWN_MS = 900L
+        private const val BARGE_IN_HEADSET_LEVEL = 0.09f
+        private const val BARGE_IN_HEADSET_FRAMES = 6 // 120 ms on headset
+        private const val BARGE_IN_SPEAKER_MIN_LEVEL = 0.42f
+        private const val BARGE_IN_SPEAKER_RATIO = 1.15f
+        private const val BARGE_IN_SPEAKER_FRAMES = 18 // 360 ms sustained loud close-mic speech on speaker
+        private const val BARGE_IN_HOLD_MS = 1_100L
         private const val CAMERA_FRAME_INTERVAL_MS = 1_500L
         private const val MIN_SCREEN_CHANGE_GAP_MS = 850L
         private const val VISION_FRAME_INTERVAL_MS = 2_400L

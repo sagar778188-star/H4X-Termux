@@ -112,27 +112,27 @@ class SpeechNoiseFilter {
         val speechRms = sqrt(sumSqSpeech / samples).toFloat()
 
         // Asymmetric noise floor estimate (ignores real speech peaks)
-        val snrFactor = if (mode == "max") 2.15f else 1.65f
-        val minGateThreshold = if (mode == "max") 0.011f else 0.006f
+        val snrFactor = if (mode == "max") 2.40f else 1.95f
+        val minGateThreshold = if (mode == "max") 0.015f else 0.009f
         if (speechRms < noiseFloor * 1.45f) {
             noiseFloor = noiseFloor * 0.92f + speechRms * 0.08f
         } else {
             noiseFloor = noiseFloor * 0.996f + speechRms * 0.004f
         }
-        noiseFloor = noiseFloor.coerceIn(0.002f, 0.08f)
+        noiseFloor = noiseFloor.coerceIn(0.003f, 0.09f)
 
         val openThresh = maxOf(minGateThreshold, noiseFloor * snrFactor)
-        val isSpeech = speechRms >= openThresh || (hpRms >= openThresh * 1.25f && speechRms >= noiseFloor * 1.25f)
+        val isSpeech = speechRms >= openThresh || (hpRms >= openThresh * 1.35f && speechRms >= noiseFloor * 1.4f)
 
         val targetGain: Float
         if (isSpeech) {
-            holdFrames = if (mode == "max") 9 else 12 // ~180-240ms hangover for trailing syllables
+            holdFrames = if (mode == "max") 8 else 10 // ~160-200ms hangover for trailing syllables
             targetGain = if (mode == "max") 1.22f else 1.12f
         } else if (holdFrames > 0) {
             holdFrames--
-            targetGain = if (mode == "max") 0.95f else 1.0f
+            targetGain = if (mode == "max") 0.85f else 0.92f
         } else {
-            targetGain = if (mode == "max") 0.05f else 0.22f
+            targetGain = if (mode == "max") 0.02f else 0.08f
         }
 
         val smoothing = if (targetGain > gateGain) 0.45f else 0.14f
