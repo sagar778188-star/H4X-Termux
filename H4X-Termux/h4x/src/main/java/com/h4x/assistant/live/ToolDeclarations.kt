@@ -523,6 +523,36 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "start_gaming_mode",
+                    "Open Free Fire and start Sara's calm autonomous Gaming Mode using Accessibility touch controls (no hacks/root). Supports style: calm, rush (MP40), or sniper (AWM).",
+                    props = mapOf(
+                        "style" to prop("string", "Playstyle: calm, rush, or sniper", listOf("calm", "rush", "sniper")),
+                        "launch_game" to prop("boolean", "Whether to launch Free Fire first (default true)")
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "stop_gaming_mode",
+                    "Stop Free Fire Gaming Mode immediately."
+                )
+            )
+
+            add(
+                decl(
+                    "game_action",
+                    "Execute one Free Fire tactical action: move_forward, move_back, strafe_left, strafe_right, aim_left, aim_right, aim_up, fire, scope, jump, crouch, prone, gloo_wall, heal, reload, loot, cover.",
+                    props = mapOf(
+                        "action" to prop("string", "Tactical action name"),
+                        "duration_ms" to prop("integer", "Optional hold duration in ms (80..1800)")
+                    ),
+                    required = listOf("action")
+                )
+            )
+
+            add(
+                decl(
                     "task_done",
                     "Mark the multi-step phone task complete and reset the step budget.",
                     props = mapOf("summary" to prop("string", "Short plain-English summary")),

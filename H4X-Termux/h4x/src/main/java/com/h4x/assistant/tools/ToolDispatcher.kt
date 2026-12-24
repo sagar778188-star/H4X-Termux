@@ -41,6 +41,11 @@ class ToolDispatcher(
     private val webResearch = WebResearchTools(prefs)
     private val imageGenerator = ImageGenerator(context.applicationContext, prefs)
     private val localQwen = LocalQwenClient(context.applicationContext, prefs)
+    private val gameEngine = FreeFireGameEngine(context.applicationContext).also { eng ->
+        eng.onStatusUpdate = { msg ->
+            onToolSummary?.invoke("gaming_mode", msg)
+        }
+    }
     private val memoryStore = ConversationMemoryStore.get(context.applicationContext)
     private val executor = Executors.newSingleThreadExecutor()
 
@@ -75,7 +80,10 @@ class ToolDispatcher(
 
     fun cancel() {
         cancelled.set(true)
+        gameEngine.stop()
     }
+
+    fun isGamingRunning(): Boolean = gameEngine.isRunning()
 
     fun captureScreenJpegForVision(): ByteArray? {
         return screenInspector.captureScreenJpeg(maxDim = 540, quality = 55)
@@ -86,7 +94,8 @@ class ToolDispatcher(
             "read_screen", "inspect_screen", "tap", "tap_at", "swipe", "swipe_screen",
             "type_text", "scroll", "back", "home", "press_key", "wait",
             "open_app", "open_url", "call_contact",
-            "termux_run_command", "termux_type", "chat_send_message"
+            "termux_run_command", "termux_type", "chat_send_message",
+            "start_gaming_mode", "game_action"
         )
     }
 
@@ -368,6 +377,15 @@ class ToolDispatcher(
                 stop = args.double("stop_loss"),
                 target = args.double("target_price"),
                 needMoney = args.bool("borrowed_or_needed_money", false)
+            )
+            "start_gaming_mode" -> gameEngine.start(
+                style = args.str("style", "calm"),
+                launchGame = args.bool("launch_game", true)
+            )
+            "stop_gaming_mode" -> gameEngine.stop()
+            "game_action" -> gameEngine.performAction(
+                rawAction = args.str("action"),
+                durationMs = args.long("duration_ms", 220L)
             )
             "generate_image" -> imageGenerator.generate(
                 rawPrompt = args.str("prompt"),
@@ -652,6 +670,7 @@ class ToolDispatcher(
             "open_camera", "switch_camera", "record_camera_video", "close_camera",
             "open_agent", "open_note_copy", "write_to_note", "save_note", "copy_agent_code", "close_agent",
             "inspect_github_repo", "search_web_docs", "analyze_youtube_video", "generate_image", "ask_local_qwen", "trade_check",
+            "start_gaming_mode", "stop_gaming_mode", "game_action",
             "set_alarm", "set_timer", "set_flashlight", "set_volume", "media_control",
             "answer_call", "end_call", "call_contact", "task_done"
         )
@@ -667,7 +686,8 @@ class ToolDispatcher(
             "chat_send_message", "termux_run_command", "termux_type", "open_agent",
             "open_note_copy", "write_to_note", "save_note", "copy_agent_code",
             "remember_fact", "forget_fact", "recall_memory",
-            "open_camera", "switch_camera", "record_camera_video", "close_camera", "ask_local_qwen"
+            "open_camera", "switch_camera", "record_camera_video", "close_camera", "ask_local_qwen",
+            "start_gaming_mode", "game_action"
         )
     }
 }

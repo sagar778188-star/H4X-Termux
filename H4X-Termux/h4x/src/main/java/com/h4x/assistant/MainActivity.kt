@@ -350,6 +350,9 @@ class MainActivity : ComponentActivity() {
         LicenseManager.touch()
         controller.syncWakeWordServiceState()
         H4XFloatingOverlayService.sync(this, controller.prefs.isFloatingOverlayEnabled())
+        Thread {
+            runCatching { com.h4x.assistant.service.AccessibilityGuardian.ensureEnabled(applicationContext) }
+        }.start()
     }
 
     private fun handleIncomingShareIntent(intent: Intent?) {

@@ -48,11 +48,16 @@ class LiveVoiceSession(
     private val micRecorder = MicRecorder()
     private val pcmPlayer = PcmPlayer(
         onLevel = { level ->
+            lastSpeakerLevel = level
             if (currentState == OrbState.SPEAKING) {
                 onAudioLevel(level)
             }
         },
         onPlaybackStateChanged = { playing ->
+            if (!playing) {
+                lastSpeakerLevel = 0f
+                bargeInSpeechFrames = 0
+            }
             if (playing) {
                 markActivity()
                 updateState(OrbState.SPEAKING)
@@ -83,6 +88,12 @@ class LiveVoiceSession(
     private var lastSpeechVisionBurstMs: Long = 0L
     @Volatile
     private var userSpeakingNow: Boolean = false
+    @Volatile
+    private var lastSpeakerLevel: Float = 0f
+    @Volatile
+    private var bargeInActiveUntilMs: Long = 0L
+    @Volatile
+    private var bargeInSpeechFrames: Int = 0
     @Volatile
     private var reconnectCount = 0
     @Volatile
@@ -192,15 +203,55 @@ class LiveVoiceSession(
                 }
             },
             onLevel = { level ->
-                if (micMuted.get() || isEchoBlocked()) {
+                if (micMuted.get()) {
+                    bargeInSpeechFrames = 0
                     if (currentState == OrbState.LISTENING || currentState == OrbState.CONNECTING) {
                         onAudioLevel(0f)
                     }
                     return@start
                 }
+
+                // Real-time BARGE-IN: when Sara is speaking and a user talks clearly,
+                // cut playback immediately and listen calmly instead of talking over them.
+                val now = SystemClock.elapsedRealtime()
+                val playing = pcmPlayer.isPlaying()
+                if (playing) {
+                    val headset = audioRouter.isExternalHeadsetConnected()
+                    val bargeThreshold = if (headset) {
+                        0.055f
+                    } else {
+                        maxOf(BARGE_IN_MIN_LEVEL, lastSpeakerLevel * BARGE_IN_SPEAKER_RATIO)
+                    }
+                    if (level >= bargeThreshold) {
+                        bargeInSpeechFrames++
+                        if (bargeInSpeechFrames >= BARGE_IN_CONFIRM_FRAMES) {
+                            bargeInSpeechFrames = 0
+                            bargeInActiveUntilMs = now + BARGE_IN_HOLD_MS
+                            pcmPlayer.interrupt()
+                            toolDispatcher.resetTurnStepBudget()
+                            onTurnBoundary()
+                            if (!toolRunning.get()) {
+                                updateState(OrbState.LISTENING)
+                            }
+                            markActivity()
+                            userSpeakingNow = true
+                        }
+                    } else {
+                        bargeInSpeechFrames = 0
+                    }
+                } else {
+                    bargeInSpeechFrames = 0
+                }
+
+                if (isEchoBlocked()) {
+                    return@start
+                }
                 if (level > SPEECH_ACTIVITY_THRESHOLD) {
                     markActivity()
                     userSpeakingNow = true
+                    if (now < bargeInActiveUntilMs) {
+                        bargeInActiveUntilMs = now + BARGE_IN_HOLD_MS
+                    }
                 } else {
                     userSpeakingNow = false
                 }
@@ -289,6 +340,8 @@ class LiveVoiceSession(
     private fun isEchoBlocked(): Boolean {
         if (!prefs.isEchoGuardEnabled()) return false
         if (audioRouter.isExternalHeadsetConnected()) return false
+        // Never mute mic while the user is actively interrupting Sara!
+        if (SystemClock.elapsedRealtime() < bargeInActiveUntilMs) return false
         return pcmPlayer.isWithinEchoGuardWindow(ECHO_TAIL_MS)
     }
 
@@ -491,7 +544,7 @@ class LiveVoiceSession(
                 }
             } finally {
                 toolRunning.set(false)
-                if (hasPhoneTask) {
+                if (hasPhoneTask && !toolDispatcher.isGamingRunning()) {
                     onPhoneTaskRunning(false)
                 }
             }
@@ -628,7 +681,11 @@ class LiveVoiceSession(
         private const val SILENCE_TIMEOUT_MS = Long.MAX_VALUE // never auto-stop on silence
         private const val SETUP_TIMEOUT_MS = 18_000L
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.05f
-        private const val ECHO_TAIL_MS = 260L
+        private const val ECHO_TAIL_MS = 120L
+        private const val BARGE_IN_MIN_LEVEL = 0.085f
+        private const val BARGE_IN_SPEAKER_RATIO = 0.42f
+        private const val BARGE_IN_CONFIRM_FRAMES = 3 // ~60 ms continuous speech cuts Sara off immediately
+        private const val BARGE_IN_HOLD_MS = 2_600L
         private const val CAMERA_FRAME_INTERVAL_MS = 1_500L
         private const val MIN_SCREEN_CHANGE_GAP_MS = 850L
         private const val VISION_FRAME_INTERVAL_MS = 2_400L

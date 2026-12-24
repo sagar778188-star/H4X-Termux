@@ -82,25 +82,32 @@ object AccessibilityGuardian {
         }
 
         if (hasSecurePermission(app)) {
-            val rebound = runCatching {
-                val comp = component(app)
-                val cr = app.contentResolver
-                val current = enabledList(app)
-                if (current.any { it.equals(comp, true) }) {
-                    val without = current.filterNot { it.equals(comp, true) }
+            repeat(2) { attempt ->
+                val rebound = runCatching {
+                    val comp = component(app)
+                    val cr = app.contentResolver
+                    val current = enabledList(app)
+                    if (current.any { it.equals(comp, true) }) {
+                        val without = current.filterNot { it.equals(comp, true) }
+                        Settings.Secure.putString(
+                            cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, without.joinToString(":")
+                        )
+                        Thread.sleep(350L + attempt * 250L)
+                    }
+                    val now = enabledList(app).filterNot { it.equals(comp, true) } + comp
                     Settings.Secure.putString(
-                        cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, without.joinToString(":")
+                        cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, now.joinToString(":")
                     )
-                    Thread.sleep(350L)
+                    Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+                    Thread.sleep(450L)
+                    H4XAccessibilityService.instance != null
+                }.getOrDefault(false)
+                if (rebound) {
+                    notifiedCurrentDrop = false
+                    clearNotice(app)
+                    return true
                 }
-                val now = enabledList(app).filterNot { it.equals(comp, true) } + comp
-                Settings.Secure.putString(
-                    cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, now.joinToString(":")
-                )
-                Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
-                true
-            }.getOrDefault(false)
-            if (rebound) return true
+            }
         }
 
         postNotice(app, listedButUnbound = listedInSettings)
