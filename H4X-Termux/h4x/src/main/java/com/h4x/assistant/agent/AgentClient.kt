@@ -268,8 +268,8 @@ class AgentClient(context: Context, private val prefs: H4XPreferences) {
         private val JSON = "application/json; charset=utf-8".toMediaType()
 
         private val http: OkHttpClient by lazy {
-            OkHttpClient.Builder()
-                .connectTimeout(20, TimeUnit.SECONDS)
+            com.h4x.assistant.live.GeminiLiveClient.restClient().newBuilder()
+                .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(120, TimeUnit.SECONDS)
                 .build()
         }

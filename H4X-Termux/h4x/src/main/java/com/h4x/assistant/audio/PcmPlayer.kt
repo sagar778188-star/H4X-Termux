@@ -142,7 +142,7 @@ class PcmPlayer(
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(SAMPLE_RATE / 5)
 
-        val bufferSizeBytes = maxOf(minBuf * 3, TARGET_BUFFER_BYTES)
+        val bufferSizeBytes = maxOf(minBuf * 2, TARGET_BUFFER_BYTES)
 
         val attrs = AudioAttributes.Builder()
             .setUsage(
@@ -371,10 +371,10 @@ class PcmPlayer(
         private const val PCM_GAIN = 1.15
         private const val SOFT_KNEE = 0.85
         private const val SOFT_HEADROOM = 0.14
-        private const val TARGET_BUFFER_BYTES = SAMPLE_RATE * 2 * 200 / 1000 // 200 ms @ 16 kHz mono
-        private const val PREBUFFER_BYTES = SAMPLE_RATE * 2 * 50 / 1000 // 50 ms jitter prebuffer
-        private const val PREBUFFER_MAX_WAIT_MS = 50L
-        private const val POLL_INTERVAL_MS = 40L
-        private const val DRAIN_GRACE_MS = 120L
+        private const val TARGET_BUFFER_BYTES = SAMPLE_RATE * 2 * 120 / 1000 // 120 ms @ 16 kHz mono
+        private const val PREBUFFER_BYTES = SAMPLE_RATE * 2 * 24 / 1000 // 24 ms low-latency jitter prebuffer
+        private const val PREBUFFER_MAX_WAIT_MS = 24L
+        private const val POLL_INTERVAL_MS = 15L
+        private const val DRAIN_GRACE_MS = 70L
     }
 }

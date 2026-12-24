@@ -98,6 +98,7 @@ class H4XController private constructor(context: Context) {
         toolDispatcher.onAuditUpdated = { entries ->
             _actionLog.value = entries
         }
+        com.h4x.assistant.live.GeminiLiveClient.prewarmDns()
     }
 
     private val _inLiveSession = MutableStateFlow(false)

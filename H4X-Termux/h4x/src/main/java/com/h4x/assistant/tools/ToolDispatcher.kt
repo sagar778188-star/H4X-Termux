@@ -86,7 +86,7 @@ class ToolDispatcher(
     fun isGamingRunning(): Boolean = gameEngine.isRunning()
 
     fun captureScreenJpegForVision(): ByteArray? {
-        return screenInspector.captureScreenJpeg(maxDim = 540, quality = 55)
+        return screenInspector.captureScreenJpeg(maxDim = 384, quality = 42)
     }
 
     fun isPhoneTaskTool(name: String): Boolean {

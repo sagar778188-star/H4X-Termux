@@ -19,10 +19,7 @@ import java.util.concurrent.TimeUnit
  */
 class WebResearchTools(private val prefs: H4XPreferences) {
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .build()
+    private val http = com.h4x.assistant.live.GeminiLiveClient.restClient()
 
     fun inspectGitHubRepo(urlOrQuery: String): JsonObject {
         val raw = urlOrQuery.trim()

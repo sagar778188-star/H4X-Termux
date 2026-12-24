@@ -151,6 +151,8 @@ class LiveVoiceSession(
                 }
             }
         }
+        connectSocket(apiKey)
+
         audioRouter.acquire(useCommunicationMode = false)
         ChimePlayer.playConnectChime(useCommunicationUsage = false)
         pcmPlayer.start(useCommunicationUsage = false)
@@ -290,7 +292,6 @@ class LiveVoiceSession(
             return
         }
 
-        connectSocket(apiKey)
         startSilenceWatchdog()
         startVisionLoopIfEnabled()
     }
@@ -615,7 +616,7 @@ class LiveVoiceSession(
                     ) {
                         val curSeq = com.h4x.assistant.service.H4XAccessibilityService.screenChangeSeq
                         val screenChangedEvent = curSeq != lastSeenScreenSeq && (now - lastScreenSentMs >= MIN_SCREEN_CHANGE_GAP_MS)
-                        val speechTrigger = userSpeakingNow && (now - lastSpeechVisionBurstMs >= MIN_SCREEN_CHANGE_GAP_MS) && (now - lastScreenSentMs >= MIN_SCREEN_CHANGE_GAP_MS)
+                        val speechTrigger = userSpeakingNow && (now - lastSpeechVisionBurstMs >= SPEECH_VISION_MIN_GAP_MS) && (now - lastScreenSentMs >= SPEECH_VISION_MIN_GAP_MS)
                         val periodicDue = (now - lastScreenSentMs) >= VISION_FRAME_INTERVAL_MS
 
                         if (screenChangedEvent || speechTrigger || periodicDue) {
@@ -633,7 +634,7 @@ class LiveVoiceSession(
                         }
                     }
                 }
-                delay(320L)
+                delay(600L)
             }
         }
     }
@@ -701,7 +702,7 @@ class LiveVoiceSession(
 
     companion object {
         private const val SILENCE_TIMEOUT_MS = Long.MAX_VALUE // never auto-stop on silence
-        private const val SETUP_TIMEOUT_MS = 18_000L
+        private const val SETUP_TIMEOUT_MS = 12_000L
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.08f
         private const val ECHO_TAIL_MS = 380L
         private const val POST_INTERRUPT_MUTE_MS = 160L
@@ -712,9 +713,10 @@ class LiveVoiceSession(
         private const val BARGE_IN_SPEAKER_RATIO = 1.15f
         private const val BARGE_IN_SPEAKER_FRAMES = 18 // 360 ms sustained loud close-mic speech on speaker
         private const val BARGE_IN_HOLD_MS = 1_100L
-        private const val CAMERA_FRAME_INTERVAL_MS = 1_500L
-        private const val MIN_SCREEN_CHANGE_GAP_MS = 850L
-        private const val VISION_FRAME_INTERVAL_MS = 2_400L
+        private const val CAMERA_FRAME_INTERVAL_MS = 2_000L
+        private const val MIN_SCREEN_CHANGE_GAP_MS = 2_000L
+        private const val SPEECH_VISION_MIN_GAP_MS = 3_500L
+        private const val VISION_FRAME_INTERVAL_MS = 5_000L
         private const val SESSION_REFRESH_MS = 510_000L // 8.5 min proactive refresh while idle
         private const val MAX_PENDING_AUDIO_CHUNKS = 100 // ~2s of 20ms PCM
         private const val MAX_RECONNECTS = 12

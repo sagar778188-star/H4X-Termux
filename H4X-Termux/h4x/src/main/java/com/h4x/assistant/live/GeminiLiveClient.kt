@@ -8,8 +8,11 @@ import com.google.gson.JsonParser
 import com.h4x.assistant.data.H4XConstants
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -17,9 +20,12 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import javax.net.SocketFactory
 import javax.net.ssl.SSLException
 
 /**
@@ -102,34 +108,20 @@ class GeminiLiveClient(
     }
 
     fun sendAudioChunk(pcmBytes: ByteArray) {
+        val ws = webSocket ?: return
         val b64 = Base64.encodeToString(pcmBytes, Base64.NO_WRAP)
-        val audio = JsonObject().apply {
-            addProperty("mimeType", "audio/pcm;rate=16000")
-            addProperty("data", b64)
-        }
-        val realtimeInput = JsonObject().apply {
-            add("audio", audio)
-        }
-        val root = JsonObject().apply {
-            add("realtimeInput", realtimeInput)
-        }
-        webSocket?.send(gson.toJson(root))
+        val payload = "{\"realtimeInput\":{\"audio\":{\"mimeType\":\"audio/pcm;rate=16000\",\"data\":\"$b64\"}}}"
+        ws.send(payload)
     }
 
     fun sendImageFrame(jpegBytes: ByteArray) {
         if (jpegBytes.isEmpty()) return
+        val ws = webSocket ?: return
+        // Backpressure guard: drop background screenshots if outbound buffer is busy so voice never stalls.
+        if (ws.queueSize() > MAX_VIDEO_QUEUE_BYTES) return
         val b64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
-        val video = JsonObject().apply {
-            addProperty("mimeType", "image/jpeg")
-            addProperty("data", b64)
-        }
-        val realtimeInput = JsonObject().apply {
-            add("video", video)
-        }
-        val root = JsonObject().apply {
-            add("realtimeInput", realtimeInput)
-        }
-        webSocket?.send(gson.toJson(root))
+        val payload = "{\"realtimeInput\":{\"video\":{\"mimeType\":\"image/jpeg\",\"data\":\"$b64\"}}}"
+        ws.send(payload)
     }
 
     fun sendClientUserText(text: String) {
@@ -304,6 +296,9 @@ class GeminiLiveClient(
         val generationConfig = JsonObject().apply {
             add("responseModalities", modalities)
             add("speechConfig", speechConfig)
+            add("thinkingConfig", JsonObject().apply {
+                addProperty("thinkingLevel", "MINIMAL")
+            })
         }
 
         val setup = JsonObject().apply {
@@ -320,7 +315,7 @@ class GeminiLiveClient(
                 addProperty("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                 addProperty("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
                 addProperty("prefixPaddingMs", 20)
-                addProperty("silenceDurationMs", 280)
+                addProperty("silenceDurationMs", 220)
             }
             add("realtimeInputConfig", JsonObject().apply {
                 add("automaticActivityDetection", vad)
@@ -331,9 +326,9 @@ class GeminiLiveClient(
             add("inputAudioTranscription", JsonObject())
             add("outputAudioTranscription", JsonObject())
             add("contextWindowCompression", JsonObject().apply {
-                addProperty("triggerTokens", 18000)
+                addProperty("triggerTokens", 12000)
                 add("slidingWindow", JsonObject().apply {
-                    addProperty("targetTokens", 10000)
+                    addProperty("targetTokens", 6000)
                 })
             })
             if (includeTools) {
@@ -348,24 +343,94 @@ class GeminiLiveClient(
     }
 
     companion object {
+        private const val MAX_VIDEO_QUEUE_BYTES = 48_000L
+        private const val DNS_CACHE_TTL_MS = 120_000L
+        private const val SOCKET_BUFFER_BYTES = 256 * 1024
+        private const val IPTOS_LOWDELAY = 0x10
+
+        private data class CachedDnsEntry(val addresses: List<InetAddress>, val expiresAtMs: Long)
+        private val dnsCache = ConcurrentHashMap<String, CachedDnsEntry>()
+
+        private val fastSocketFactory: SocketFactory = object : SocketFactory() {
+            private val delegate = SocketFactory.getDefault()
+            private fun tune(socket: Socket): Socket {
+                runCatching { socket.tcpNoDelay = true }
+                runCatching { socket.sendBufferSize = SOCKET_BUFFER_BYTES }
+                runCatching { socket.receiveBufferSize = SOCKET_BUFFER_BYTES }
+                runCatching { socket.trafficClass = IPTOS_LOWDELAY }
+                return socket
+            }
+            override fun createSocket(): Socket = tune(delegate.createSocket())
+            override fun createSocket(host: String, port: Int): Socket = tune(delegate.createSocket(host, port))
+            override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+                tune(delegate.createSocket(host, port, localHost, localPort))
+            override fun createSocket(host: InetAddress, port: Int): Socket = tune(delegate.createSocket(host, port))
+            override fun createSocket(address: InetAddress, port: Int, localAddress: InetAddress, localPort: Int): Socket =
+                tune(delegate.createSocket(address, port, localAddress, localPort))
+        }
+
         private val ipv4FirstDns = object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
-                return Dns.SYSTEM.lookup(hostname).sortedBy { it !is Inet4Address }
+                val now = System.currentTimeMillis()
+                val cached = dnsCache[hostname]
+                if (cached != null && now < cached.expiresAtMs && cached.addresses.isNotEmpty()) {
+                    return cached.addresses
+                }
+                val resolved = Dns.SYSTEM.lookup(hostname).sortedBy { it !is Inet4Address }
+                if (resolved.isNotEmpty()) {
+                    dnsCache[hostname] = CachedDnsEntry(resolved, now + DNS_CACHE_TTL_MS)
+                }
+                return resolved
+            }
+        }
+
+        private val sharedConnectionPool = ConnectionPool(8, 5, TimeUnit.MINUTES)
+
+        private val sharedDispatcher: Dispatcher by lazy {
+            Dispatcher().apply {
+                maxRequests = 64
+                maxRequestsPerHost = 16
             }
         }
 
         private val sharedHttpClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
+                .socketFactory(fastSocketFactory)
                 .dns(ipv4FirstDns)
-                .connectTimeout(15, TimeUnit.SECONDS)
+                .connectionPool(sharedConnectionPool)
+                .dispatcher(sharedDispatcher)
+                .protocols(listOf(Protocol.HTTP_1_1))
+                .connectTimeout(8, TimeUnit.SECONDS)
                 .readTimeout(0, TimeUnit.MILLISECONDS)
+                .writeTimeout(8, TimeUnit.SECONDS)
+                .pingInterval(15, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .build()
+        }
+
+        private val sharedRestClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .socketFactory(fastSocketFactory)
+                .dns(ipv4FirstDns)
+                .connectionPool(sharedConnectionPool)
+                .dispatcher(sharedDispatcher)
+                .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)
-                .pingInterval(20, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .build()
         }
 
         fun defaultClient(): OkHttpClient = sharedHttpClient
+
+        fun restClient(): OkHttpClient = sharedRestClient
+
+        fun prewarmDns() {
+            Thread({
+                runCatching { ipv4FirstDns.lookup("generativelanguage.googleapis.com") }
+            }, "SaraDnsPrewarm").apply { isDaemon = true }.start()
+        }
 
         suspend fun testConnection(apiKey: String): Boolean {
             return testConnectionDetailed(apiKey).first

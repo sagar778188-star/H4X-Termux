@@ -17,10 +17,7 @@ import java.util.concurrent.TimeUnit
  */
 class YouTubeAnalyzer(private val prefs: H4XPreferences) {
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .build()
+    private val http = com.h4x.assistant.live.GeminiLiveClient.restClient()
 
     @Volatile
     var lastVideoUrl: String = ""
