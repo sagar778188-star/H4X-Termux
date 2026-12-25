@@ -35,6 +35,11 @@ class H4XForegroundService : Service() {
             // Every 30 s: make sure the wake word is listening again and phone control is still on.
             runCatching { H4XController.getInstance(applicationContext).ensureWakeListeningIfStandby() }
             runCatching { AccessibilityGuardian.ensureEnabled(applicationContext) }
+            runCatching {
+                if (com.h4x.assistant.calls.CallHandlingPrefs.getBackendUrl(applicationContext).isNotBlank()) {
+                    com.h4x.assistant.calls.CallSummaryStore.syncFromBackend(applicationContext, notifyNew = true)
+                }
+            }
             watchdogHandler?.postDelayed(this, WATCHDOG_MS)
         }
     }

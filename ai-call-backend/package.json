@@ -1,0 +1,15 @@
+{
+  "name": "sara-ai-call-backend",
+  "version": "1.0.0",
+  "description": "Self-hosted Twilio Voice Media Streams <-> Gemini Live API bridge for Equal AI-style incoming call handling and summaries.",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "ws": "^8.18.0"
+  }
+}

@@ -73,6 +73,7 @@ fun SettingsScreen(
     onOpenVoiceLock: () -> Unit = {},
     onOpenMemory: () -> Unit = {},
     onOpenLocalModel: () -> Unit = {},
+    onOpenCallHandling: () -> Unit = {},
     onPersonaModeChanged: (String) -> Unit = {},
     onRequestCallPermissions: () -> Unit = {}
 ) {
@@ -398,17 +399,20 @@ fun SettingsScreen(
                 }
             )
 
-            val isDefaultDialer = com.h4x.assistant.telecom.DialerActivity.isDefaultDialer(context)
+            val callMode = com.h4x.assistant.calls.CallHandlingPrefs.getMode(context)
+            val screeningHeld = com.h4x.assistant.calls.CallHandlingPrefs.isCallScreeningRoleHeld(context)
             SettingsActionRow(
-                label = "SIM Dialer (Real Calls)",
-                subtitle = "Default Phone App + Loudspeaker AI",
-                value = if (isDefaultDialer) "Default" else "Set up",
-                valueColor = if (isDefaultDialer) palette.success else palette.accentCyan,
+                label = "AI Call Handling",
+                subtitle = "Screen incoming calls + cloud AI summary",
+                value = if (screeningHeld) com.h4x.assistant.calls.CallHandlingPrefs.modeLabel(callMode) else "Set up",
+                valueColor = if (screeningHeld && callMode != com.h4x.assistant.calls.CallHandlingPrefs.MODE_OFF) {
+                    palette.success
+                } else {
+                    palette.accentCyan
+                },
                 accent = palette.success,
-                icon = { H4XIcons.PhoneAnswer(if (isDefaultDialer) palette.success else palette.accentCyan, 16.dp) },
-                onClick = {
-                    context.startActivity(com.h4x.assistant.telecom.DialerActivity.createIntent(context))
-                }
+                icon = { H4XIcons.PhoneAnswer(palette.success, 16.dp) },
+                onClick = onOpenCallHandling
             )
 
             SettingsActionRow(

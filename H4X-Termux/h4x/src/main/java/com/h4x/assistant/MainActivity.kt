@@ -81,7 +81,8 @@ class MainActivity : ComponentActivity() {
         NOTES,
         VOICE_LOCK,
         MEMORY,
-        LOCAL_MODEL
+        LOCAL_MODEL,
+        CALL_HANDLING
     }
 
     private lateinit var controller: H4XController
@@ -133,7 +134,7 @@ class MainActivity : ComponentActivity() {
 
             BackHandler(enabled = route != Route.HOME) {
                 route = when (route) {
-                    Route.API_KEY, Route.NAME_ENTRY, Route.VOICE_PICKER, Route.ACCESSIBILITY_EXPLAINER, Route.TERMUX_SETUP, Route.ACCOUNTS, Route.VOICE_LOCK, Route.MEMORY, Route.LOCAL_MODEL -> Route.SETTINGS
+                    Route.API_KEY, Route.NAME_ENTRY, Route.VOICE_PICKER, Route.ACCESSIBILITY_EXPLAINER, Route.TERMUX_SETUP, Route.ACCOUNTS, Route.VOICE_LOCK, Route.MEMORY, Route.LOCAL_MODEL, Route.CALL_HANDLING -> Route.SETTINGS
                     Route.NOTES -> Route.ACCOUNTS
                     Route.SETTINGS -> Route.HOME
                     Route.HOME -> Route.HOME
@@ -224,6 +225,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenVoiceLock = { route = Route.VOICE_LOCK },
                                 onOpenMemory = { route = Route.MEMORY },
                                 onOpenLocalModel = { route = Route.LOCAL_MODEL },
+                                onOpenCallHandling = { route = Route.CALL_HANDLING },
                                 onPersonaModeChanged = { mode -> controller.setPersonaMode(mode) },
                                 onRequestCallPermissions = { requestCallPermissionsIfNeeded() }
                             )
@@ -284,6 +286,14 @@ class MainActivity : ComponentActivity() {
                             Route.LOCAL_MODEL -> com.h4x.assistant.ui.settings.LocalModelScreen(
                                 onBack = { route = Route.SETTINGS },
                                 onEngineModeChanged = { _ -> }
+                            )
+
+                            Route.CALL_HANDLING -> com.h4x.assistant.ui.settings.CallHandlingScreen(
+                                onBack = { route = Route.SETTINGS },
+                                onReadSummaryAloud = { spokenPrompt ->
+                                    route = Route.HOME
+                                    controller.submitUserTextOrLink(spokenPrompt)
+                                }
                             )
                         }
                     }

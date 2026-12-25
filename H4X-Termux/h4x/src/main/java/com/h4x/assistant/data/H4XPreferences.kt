@@ -327,6 +327,21 @@ class H4XPreferences(context: Context) {
         prefs.edit().putBoolean("auto_answer_calls", enabled).apply()
     }
 
+    fun getCallBackendToken(): String = runCatching {
+        securePrefs.getString(KEY_CALL_BACKEND_TOKEN, "").orEmpty().trim()
+    }.getOrDefault("")
+
+    fun setCallBackendToken(token: String) {
+        val cleaned = token.trim()
+        runCatching {
+            if (cleaned.isEmpty()) {
+                securePrefs.edit().remove(KEY_CALL_BACKEND_TOKEN).apply()
+            } else {
+                securePrefs.edit().putString(KEY_CALL_BACKEND_TOKEN, cleaned).apply()
+            }
+        }
+    }
+
     private fun refreshKeyFlows() {
         _maskedApiKeyFlow.value = computeMaskedKey()
         _hasApiKeyFlow.value = !getApiKey().isNullOrBlank()
@@ -346,6 +361,7 @@ class H4XPreferences(context: Context) {
         private const val SECURE_FALLBACK_PREFS_NAME = "h4x_secure_fallback"
         private const val SETTINGS_PREFS_NAME = "h4x_settings"
         private const val KEY_API_KEY = "gemini_api_key"
+        private const val KEY_CALL_BACKEND_TOKEN = "call_backend_token"
         private const val KEY_VOICE = "selected_voice"
         private const val KEY_LAST_FEMALE_VOICE = "last_female_voice"
         private const val KEY_LAST_MALE_VOICE = "last_male_voice"
