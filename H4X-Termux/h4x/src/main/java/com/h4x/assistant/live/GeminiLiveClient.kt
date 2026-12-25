@@ -312,10 +312,10 @@ class GeminiLiveClient(
             }
             val vad = JsonObject().apply {
                 addProperty("disabled", false)
-                addProperty("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
+                addProperty("startOfSpeechSensitivity", "START_SENSITIVITY_LOW")
                 addProperty("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                addProperty("prefixPaddingMs", 20)
-                addProperty("silenceDurationMs", 220)
+                addProperty("prefixPaddingMs", 60)
+                addProperty("silenceDurationMs", 380)
             }
             add("realtimeInputConfig", JsonObject().apply {
                 add("automaticActivityDetection", vad)

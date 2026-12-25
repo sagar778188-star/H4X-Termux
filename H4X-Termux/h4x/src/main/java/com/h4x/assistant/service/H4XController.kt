@@ -339,7 +339,7 @@ class H4XController private constructor(context: Context) {
         activeSession?.setMicMuted(next)
         if (activeSession != null) {
             if (next) {
-                activeSession?.sendUserText("My mic is muted right now. Briefly acknowledge that my mic is muted and wait quietly.")
+                activeSession?.sendSystemHint("[User muted microphone — wait quietly until unmuted.]")
             } else {
                 activeSession?.sendSystemHint("[User unmuted microphone — listening again.]")
             }
@@ -514,7 +514,28 @@ class H4XController private constructor(context: Context) {
     }
 
     private fun onWakePhraseDetected() {
-        triggerIncomingCall(launchUi = true)
+        micExecutor.execute {
+            wakeWordEngine.stopSync()
+            val offlineWanted = prefs.getAiEngineMode() == "qwen_offline" ||
+                (prefs.getApiKey().isNullOrBlank() &&
+                    com.h4x.assistant.tools.LocalQwenClient(appContext, prefs).findModelFile() != null)
+            if (offlineWanted) {
+                stopOfflineTts()
+                startOfflineVoiceTurn()
+                return@execute
+            }
+            if (prefs.getApiKey().isNullOrBlank()) {
+                showTransientError("add your api key in settings")
+                if (prefs.isWakeWordEnabled() && hasRecordAudioPermission()) {
+                    wakeWordEngine.start(
+                        onWakeDetected = { onWakePhraseDetected() },
+                        onError = { err -> showTransientError(err) }
+                    )
+                }
+                return@execute
+            }
+            startLiveSessionInternal()
+        }
     }
 
     private fun startLiveSessionInternal(initialUserText: String? = null) {

@@ -221,29 +221,17 @@ class LiveVoiceSession(
                 val playing = pcmPlayer.isPlaying()
                 val headset = audioRouter.isExternalHeadsetConnected()
 
-                // Strict echo-proof barge-in:
-                // - On headset (zero speaker bleed): responsive 120 ms voice interrupt.
-                // - On loudspeaker (Echo Guard ON): require loud, sustained close-mic human
-                //   speech (> lastSpeakerLevel * 1.15 for 360 ms) so Sara's OWN voice,
-                //   notification chimes, and background room noise NEVER trigger self-echo!
-                if (playing && now - lastBargeInTriggerMs >= BARGE_IN_COOLDOWN_MS) {
-                    val requiredLevel = if (headset) {
-                        BARGE_IN_HEADSET_LEVEL
-                    } else {
-                        maxOf(BARGE_IN_SPEAKER_MIN_LEVEL, lastSpeakerLevel * BARGE_IN_SPEAKER_RATIO)
-                    }
-                    val requiredFrames = if (headset) {
-                        BARGE_IN_HEADSET_FRAMES
-                    } else {
-                        BARGE_IN_SPEAKER_FRAMES
-                    }
-                    if (level >= requiredLevel) {
+                // Strict zero-bleed Echo Guard:
+                // - On headset (zero speaker bleed): responsive 140 ms voice barge-in works naturally.
+                // - On loudspeaker (Echo Guard ON): NEVER trigger voice barge-in automatically,
+                //   so Sara's own voice and surrounding room noise/TV/chatter can NEVER cut her off
+                //   or cause self-echo replies. User taps the screen for an instant 0 ms interrupt.
+                if (playing && headset && now - lastBargeInTriggerMs >= BARGE_IN_COOLDOWN_MS) {
+                    if (level >= BARGE_IN_HEADSET_LEVEL) {
                         bargeInSpeechFrames++
-                        if (bargeInSpeechFrames >= requiredFrames) {
+                        if (bargeInSpeechFrames >= BARGE_IN_HEADSET_FRAMES) {
                             bargeInSpeechFrames = 0
                             lastBargeInTriggerMs = now
-                            // Mute 160 ms right after cutting playback so residual room reverb dies out
-                            // and Gemini NEVER hears Sara's own cut-off syllable!
                             postInterruptSilenceUntilMs = now + POST_INTERRUPT_MUTE_MS
                             bargeInActiveUntilMs = now + BARGE_IN_HOLD_MS
                             pcmPlayer.interrupt()
@@ -258,7 +246,7 @@ class LiveVoiceSession(
                     } else {
                         bargeInSpeechFrames = 0
                     }
-                } else if (!playing) {
+                } else {
                     bargeInSpeechFrames = 0
                 }
 
@@ -319,6 +307,7 @@ class LiveVoiceSession(
     }
 
     fun interruptPlayback() {
+        postInterruptSilenceUntilMs = SystemClock.elapsedRealtime() + POST_INTERRUPT_MUTE_MS
         pcmPlayer.interrupt()
         markActivity()
         if (!toolRunning.get()) {
@@ -703,16 +692,13 @@ class LiveVoiceSession(
     companion object {
         private const val SILENCE_TIMEOUT_MS = Long.MAX_VALUE // never auto-stop on silence
         private const val SETUP_TIMEOUT_MS = 12_000L
-        private const val SPEECH_ACTIVITY_THRESHOLD = 0.08f
-        private const val ECHO_TAIL_MS = 380L
-        private const val POST_INTERRUPT_MUTE_MS = 160L
-        private const val BARGE_IN_COOLDOWN_MS = 900L
-        private const val BARGE_IN_HEADSET_LEVEL = 0.09f
-        private const val BARGE_IN_HEADSET_FRAMES = 6 // 120 ms on headset
-        private const val BARGE_IN_SPEAKER_MIN_LEVEL = 0.42f
-        private const val BARGE_IN_SPEAKER_RATIO = 1.15f
-        private const val BARGE_IN_SPEAKER_FRAMES = 18 // 360 ms sustained loud close-mic speech on speaker
-        private const val BARGE_IN_HOLD_MS = 1_100L
+        private const val SPEECH_ACTIVITY_THRESHOLD = 0.14f
+        private const val ECHO_TAIL_MS = 650L
+        private const val POST_INTERRUPT_MUTE_MS = 220L
+        private const val BARGE_IN_COOLDOWN_MS = 1_000L
+        private const val BARGE_IN_HEADSET_LEVEL = 0.10f
+        private const val BARGE_IN_HEADSET_FRAMES = 7 // 140 ms on headset
+        private const val BARGE_IN_HOLD_MS = 900L
         private const val CAMERA_FRAME_INTERVAL_MS = 2_000L
         private const val MIN_SCREEN_CHANGE_GAP_MS = 2_000L
         private const val SPEECH_VISION_MIN_GAP_MS = 3_500L

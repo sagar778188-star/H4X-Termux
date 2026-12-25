@@ -149,8 +149,9 @@ class MicRecorder {
             }
         }
         if (AutomaticGainControl.isAvailable()) {
+            // Keep AGC explicitly OFF: AGC cranks up background room noise & speaker echo during quiet gaps.
             runCatching {
-                agc = AutomaticGainControl.create(sessionId)?.apply { enabled = true }
+                agc = AutomaticGainControl.create(sessionId)?.apply { enabled = false }
             }
         }
     }

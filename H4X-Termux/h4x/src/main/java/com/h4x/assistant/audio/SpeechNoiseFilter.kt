@@ -112,30 +112,34 @@ class SpeechNoiseFilter {
         val speechRms = sqrt(sumSqSpeech / samples).toFloat()
 
         // Asymmetric noise floor estimate (ignores real speech peaks)
-        val snrFactor = if (mode == "max") 2.40f else 1.95f
-        val minGateThreshold = if (mode == "max") 0.015f else 0.009f
+        val snrFactor = if (mode == "max") 3.20f else 2.60f
+        val minGateThreshold = if (mode == "max") 0.026f else 0.018f
         if (speechRms < noiseFloor * 1.45f) {
-            noiseFloor = noiseFloor * 0.92f + speechRms * 0.08f
+            noiseFloor = noiseFloor * 0.90f + speechRms * 0.10f
         } else {
             noiseFloor = noiseFloor * 0.996f + speechRms * 0.004f
         }
-        noiseFloor = noiseFloor.coerceIn(0.003f, 0.09f)
+        noiseFloor = noiseFloor.coerceIn(0.004f, 0.11f)
 
         val openThresh = maxOf(minGateThreshold, noiseFloor * snrFactor)
-        val isSpeech = speechRms >= openThresh || (hpRms >= openThresh * 1.35f && speechRms >= noiseFloor * 1.4f)
+        // Require concentrated human voice-band energy (300..3400 Hz) so broadband room noise,
+        // claps, dishes, wind, horns, and distant chatter do NOT open the mic gate.
+        val voicePurity = speechRms / (hpRms + 0.0001f)
+        val minPurity = if (mode == "max") 0.50f else 0.44f
+        val isSpeech = speechRms >= openThresh && voicePurity >= minPurity
 
         val targetGain: Float
         if (isSpeech) {
-            holdFrames = if (mode == "max") 8 else 10 // ~160-200ms hangover for trailing syllables
-            targetGain = if (mode == "max") 1.22f else 1.12f
+            holdFrames = if (mode == "max") 6 else 7 // ~120-140ms hangover for trailing syllables
+            targetGain = if (mode == "max") 1.15f else 1.08f
         } else if (holdFrames > 0) {
             holdFrames--
-            targetGain = if (mode == "max") 0.85f else 0.92f
+            targetGain = if (mode == "max") 0.55f else 0.72f
         } else {
-            targetGain = if (mode == "max") 0.02f else 0.08f
+            targetGain = if (mode == "max") 0.0f else 0.01f
         }
 
-        val smoothing = if (targetGain > gateGain) 0.45f else 0.14f
+        val smoothing = if (targetGain > gateGain) 0.45f else 0.22f
         gateGain += (targetGain - gateGain) * smoothing
 
         var outSumSq = 0.0
