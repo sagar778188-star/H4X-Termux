@@ -6,6 +6,9 @@ import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.h4x.assistant.live.GeminiLiveClient
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -60,10 +63,10 @@ class ConversationMemoryStore private constructor(context: Context) {
     private val prefs = appContext.getSharedPreferences("h4x_memory_meta", Context.MODE_PRIVATE)
     private val summarizing = AtomicBoolean(false)
 
-    private val _facts = MutableStateFlow(loadFacts())
+    private val _facts: MutableStateFlow<List<MemoryFact>> = MutableStateFlow(loadFacts())
     val facts: StateFlow<List<MemoryFact>> = _facts.asStateFlow()
 
-    private val _turns = MutableStateFlow(loadTurns())
+    private val _turns: MutableStateFlow<List<RecentTurn>> = MutableStateFlow(loadTurns())
     val turns: StateFlow<List<RecentTurn>> = _turns.asStateFlow()
 
     @Volatile
@@ -197,10 +200,11 @@ class ConversationMemoryStore private constructor(context: Context) {
         val now = System.currentTimeMillis()
         val current = _turns.value
         val last = current.lastOrNull()
-        val next = if (last != null && last.role == role && last.text.equals(clean, ignoreCase = true) && (now - last.atMs) < 8_000L) {
+        if (last != null && last.role == role && last.text.equals(clean, ignoreCase = true) && (now - last.atMs) < 8_000L) {
             // Avoid saving exact duplicate if flushed from both speaker switch and turnComplete.
             return
-        } else if (last != null && last.role == role && (now - last.atMs) < 1_500L) {
+        }
+        val next: List<RecentTurn> = if (last != null && last.role == role && (now - last.atMs) < 1_500L) {
             current.dropLast(1) + last.copy(text = (last.text + " " + clean).take(MAX_TURN_CHARS), atMs = now)
         } else {
             (current + RecentTurn(role = role, text = clean, atMs = now)).takeLast(MAX_TURNS)
