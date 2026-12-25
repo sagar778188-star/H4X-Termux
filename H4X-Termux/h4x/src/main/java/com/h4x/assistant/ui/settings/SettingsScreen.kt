@@ -398,6 +398,19 @@ fun SettingsScreen(
                 }
             )
 
+            val isDefaultDialer = com.h4x.assistant.telecom.DialerActivity.isDefaultDialer(context)
+            SettingsActionRow(
+                label = "SIM Dialer (Real Calls)",
+                subtitle = "Default Phone App + Loudspeaker AI",
+                value = if (isDefaultDialer) "Default" else "Set up",
+                valueColor = if (isDefaultDialer) palette.success else palette.accentCyan,
+                accent = palette.success,
+                icon = { H4XIcons.PhoneAnswer(if (isDefaultDialer) palette.success else palette.accentCyan, 16.dp) },
+                onClick = {
+                    context.startActivity(com.h4x.assistant.telecom.DialerActivity.createIntent(context))
+                }
+            )
+
             SettingsActionRow(
                 label = "Floating Button",
                 value = when {

@@ -16,6 +16,7 @@
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
     <queries>
@@ -75,6 +76,63 @@
             android:taskAffinity="com.h4x.assistant.call"
             android:theme="@style/Theme.H4X"
             android:screenOrientation="portrait" />
+
+        <activity
+            android:name="com.h4x.assistant.telecom.DialerActivity"
+            android:exported="true"
+            android:label="SIM Dialer"
+            android:launchMode="singleTop"
+            android:taskAffinity="com.h4x.assistant.dialer"
+            android:theme="@style/Theme.H4X"
+            android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.DIAL" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.DIAL" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="tel" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tel" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name="com.h4x.assistant.telecom.SimCallActivity"
+            android:exported="false"
+            android:label="SIM Call"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:showOnLockScreen="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:taskAffinity="com.h4x.assistant.simcall"
+            android:theme="@style/Theme.H4X"
+            android:screenOrientation="portrait" />
+
+        <receiver
+            android:name="com.h4x.assistant.telecom.SimCallActionReceiver"
+            android:exported="false" />
+
+        <service
+            android:name="com.h4x.assistant.telecom.H4XInCallService"
+            android:exported="true"
+            android:permission="android.permission.BIND_INCALL_SERVICE">
+            <meta-data
+                android:name="android.telecom.IN_CALL_SERVICE_UI"
+                android:value="true" />
+            <meta-data
+                android:name="android.telecom.IN_CALL_SERVICE_RINGING"
+                android:value="true" />
+            <intent-filter>
+                <action android:name="android.telecom.InCallService" />
+            </intent-filter>
+        </service>
 
         <receiver
             android:name="com.h4x.assistant.tools.TermuxResultReceiver"
