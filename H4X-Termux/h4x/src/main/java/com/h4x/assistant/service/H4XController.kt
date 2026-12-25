@@ -506,17 +506,22 @@ class H4XController private constructor(context: Context) {
             if (toolDispatcher.isGamingRunning()) {
                 toolDispatcher.stopGamingMode()
                 _gamingModeRunning.value = false
-                showTransientError("gaming mode stopped")
+                showTransientError("game coach stopped")
                 return@execute
+            }
+            // Live AI Game Coach needs a live voice session so Sara can see frames & give callouts!
+            if (activeSession == null && hasRecordAudioPermission() && !prefs.getApiKey().isNullOrBlank()) {
+                wakeWordEngine.stopSync()
+                startLiveSessionInternal()
             }
             val res = toolDispatcher.startGamingMode(style = style, launchGame = launchGame)
             val ok = res.get("ok")?.asBoolean == true
             if (!ok) {
-                val hint = res.get("hint")?.asString ?: "could not start gaming mode"
+                val hint = res.get("hint")?.asString ?: "could not start game coach"
                 showTransientError(hint)
             } else {
                 _gamingModeRunning.value = true
-                showTransientError("gaming mode ON ($style)")
+                showTransientError("live game coach ON")
             }
         }
     }

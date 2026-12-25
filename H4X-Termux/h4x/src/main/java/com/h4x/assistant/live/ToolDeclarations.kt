@@ -524,9 +524,9 @@ object ToolDeclarations {
             add(
                 decl(
                     "start_gaming_mode",
-                    "Open Free Fire and start Sara's calm autonomous Gaming Mode using Accessibility touch controls (no hacks/root). Supports style: calm, rush (MP40), or sniper (AWM).",
+                    "Start Sara's safe Live AI Game Coach for Free Fire (or any game on screen). Watches live screenshots and gives short Hindi/Hinglish tactical callouts (CS buy picks, cover, heal, gloo wall, zone rotation) with ZERO automated screen tapping.",
                     props = mapOf(
-                        "style" to prop("string", "Playstyle: calm, rush, or sniper", listOf("calm", "rush", "sniper")),
+                        "style" to prop("string", "Coach focus: calm, cs, rush, or sniper", listOf("calm", "cs", "rush", "sniper")),
                         "launch_game" to prop("boolean", "Whether to launch Free Fire first (default true)")
                     )
                 )
@@ -535,17 +535,17 @@ object ToolDeclarations {
             add(
                 decl(
                     "stop_gaming_mode",
-                    "Stop Free Fire Gaming Mode immediately."
+                    "Stop Live AI Game Coach immediately."
                 )
             )
 
             add(
                 decl(
                     "game_action",
-                    "Execute one Free Fire tactical action: move_forward, move_back, strafe_left, strafe_right, aim_left, aim_right, aim_up, fire, scope, jump, crouch, prone, gloo_wall, heal, reload, loot, cover.",
+                    "Disabled: automated tapping was replaced by safe Live AI Game Coach voice callouts.",
                     props = mapOf(
-                        "action" to prop("string", "Tactical action name"),
-                        "duration_ms" to prop("integer", "Optional hold duration in ms (80..1800)")
+                        "action" to prop("string", "Requested tactical action"),
+                        "duration_ms" to prop("integer", "Unused")
                     ),
                     required = listOf("action")
                 )

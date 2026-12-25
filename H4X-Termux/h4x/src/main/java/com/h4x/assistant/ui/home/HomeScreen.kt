@@ -470,7 +470,7 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     FloatingTextButton(
-                        label = if (gamingModeRunning) "Game ON" else "Game",
+                        label = if (gamingModeRunning) "Coach ON" else "Coach",
                         color = if (gamingModeRunning) palette.success else palette.accentCyan,
                         onClick = onToggleGamingMode
                     )

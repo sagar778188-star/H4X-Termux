@@ -43,10 +43,16 @@ class ToolDispatcher(
     private val localQwen = LocalQwenClient(context.applicationContext, prefs)
     private val gameEngine = FreeFireGameEngine(context.applicationContext).also { eng ->
         eng.onStatusUpdate = { msg ->
-            onToolSummary?.invoke("gaming_mode", msg)
+            onToolSummary?.invoke("game_coach", msg)
         }
         eng.onRunningChanged = { running ->
             onGamingRunningChanged?.invoke(running)
+        }
+        eng.onFrameCaptured = { jpeg ->
+            onGameFrameCaptured?.invoke(jpeg)
+        }
+        eng.onCoachingCue = { cue ->
+            onGameCoachingCue?.invoke(cue)
         }
     }
     private val memoryStore = ConversationMemoryStore.get(context.applicationContext)
@@ -54,6 +60,12 @@ class ToolDispatcher(
 
     @Volatile
     var onScreenImageCaptured: ((ByteArray) -> Unit)? = null
+
+    @Volatile
+    var onGameFrameCaptured: ((ByteArray) -> Unit)? = null
+
+    @Volatile
+    var onGameCoachingCue: ((String) -> Unit)? = null
 
     @Volatile
     var onGamingRunningChanged: ((Boolean) -> Unit)? = null

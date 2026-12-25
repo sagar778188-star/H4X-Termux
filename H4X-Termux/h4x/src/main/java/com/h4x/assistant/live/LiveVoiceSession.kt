@@ -105,6 +105,8 @@ class LiveVoiceSession(
     @Volatile
     private var pendingToolScreenshot: ByteArray? = null
     @Volatile
+    private var pendingCoachingCue: String? = null
+    @Volatile
     private var lastTransientError: String? = null
     @Volatile
     private var resumeHandle: String? = null
@@ -142,12 +144,27 @@ class LiveVoiceSession(
         toolDispatcher.resetTaskState()
         initSpeakerMonitor()
         pendingToolScreenshot = null
+        pendingCoachingCue = null
         toolDispatcher.onScreenImageCaptured = { jpeg ->
             if (active.get() && setupCompleted) {
                 if (toolRunning.get()) {
                     pendingToolScreenshot = jpeg
                 } else {
                     client?.sendImageFrame(jpeg)
+                }
+            }
+        }
+        toolDispatcher.onGameFrameCaptured = { jpeg ->
+            if (active.get() && setupCompleted && !toolRunning.get()) {
+                client?.sendImageFrame(jpeg)
+            }
+        }
+        toolDispatcher.onGameCoachingCue = { cue ->
+            if (active.get()) {
+                if (setupCompleted) {
+                    client?.sendContextNote(cue)
+                } else {
+                    pendingCoachingCue = cue
                 }
             }
         }
@@ -415,6 +432,11 @@ class LiveVoiceSession(
                     for (pcm in buffered) {
                         newClient.sendAudioChunk(pcm)
                     }
+                    val bufferedCue = pendingCoachingCue
+                    pendingCoachingCue = null
+                    if (!bufferedCue.isNullOrBlank()) {
+                        newClient.sendContextNote(bufferedCue)
+                    }
                     while (true) {
                         val queued = pendingUserTexts.poll() ?: break
                         onTurnBoundary()
@@ -601,6 +623,7 @@ class LiveVoiceSession(
                         }
                     } else if (
                         prefs.isVisionEnabled() &&
+                        !toolDispatcher.isGamingRunning() &&
                         com.h4x.assistant.service.H4XAccessibilityService.instance != null
                     ) {
                         val curSeq = com.h4x.assistant.service.H4XAccessibilityService.screenChangeSeq
@@ -659,7 +682,10 @@ class LiveVoiceSession(
         visionLoopJob?.cancel()
         visionLoopJob = null
         toolDispatcher.onScreenImageCaptured = null
+        toolDispatcher.onGameFrameCaptured = null
+        toolDispatcher.onGameCoachingCue = null
         pendingToolScreenshot = null
+        pendingCoachingCue = null
         pendingUserTexts.clear()
         synchronized(pendingAudioLock) {
             pendingAudioChunks.clear()

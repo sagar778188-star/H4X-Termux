@@ -166,7 +166,7 @@ class H4XFloatingOverlayService : Service() {
             }
             runCatching { startActivity(launch) }
         }
-        val game = makeChip("game", 0x334DFFB8, 0xFF4DFFB8.toInt()) {
+        val game = makeChip("coach", 0x334DFFB8, 0xFF4DFFB8.toInt()) {
             controller.toggleGamingMode(launchGame = false)
         }
         gameBtn = game
@@ -335,7 +335,7 @@ class H4XFloatingOverlayService : Service() {
     private fun observeState() {
         scope.launch {
             controller.gamingModeRunning.collect { gRunning ->
-                gameBtn?.text = if (gRunning) "stop" else "game"
+                gameBtn?.text = if (gRunning) "stop" else "coach"
                 gameBtn?.setTextColor(if (gRunning) 0xFFFF6B81.toInt() else 0xFF4DFFB8.toInt())
             }
         }
