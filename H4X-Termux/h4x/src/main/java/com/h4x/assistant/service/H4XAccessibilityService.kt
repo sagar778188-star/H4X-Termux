@@ -47,7 +47,19 @@ class H4XAccessibilityService : AccessibilityService() {
             instance = null
         }
         runCatching { AccessibilityGuardian.onDisconnected(applicationContext) }
-        return super.onUnbind(intent)
+        // Return true so Android invokes onRebind() cleanly after temporary OEM suspension.
+        return true
+    }
+
+    override fun onRebind(intent: Intent?) {
+        super.onRebind(intent)
+        if (handlerThread == null || handlerThread?.isAlive != true) {
+            val thread = HandlerThread("H4XAccessibilityThread").apply { start() }
+            handlerThread = thread
+            serviceHandler = Handler(thread.looper)
+        }
+        instance = this
+        runCatching { AccessibilityGuardian.onConnected(applicationContext) }
     }
 
     override fun onDestroy() {
@@ -73,12 +85,16 @@ class H4XAccessibilityService : AccessibilityService() {
 
         fun isEnabled(context: Context): Boolean {
             if (instance != null) return true
-            val expected = ComponentName(context, H4XAccessibilityService::class.java).flattenToString()
+            val comp = ComponentName(context, H4XAccessibilityService::class.java)
+            val full = comp.flattenToString()
+            val short = comp.flattenToShortString()
             val enabledServices = Settings.Secure.getString(
                 context.contentResolver,
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
             ) ?: return false
-            return enabledServices.split(':').any { it.equals(expected, ignoreCase = true) }
+            return enabledServices.split(':').any { entry ->
+                entry.equals(full, ignoreCase = true) || entry.equals(short, ignoreCase = true)
+            }
         }
     }
 }

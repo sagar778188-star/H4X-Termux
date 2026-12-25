@@ -43,9 +43,19 @@ object AccessibilityGuardian {
     private fun component(context: Context): String =
         ComponentName(context, H4XAccessibilityService::class.java).flattenToString()
 
+    private fun componentShort(context: Context): String =
+        ComponentName(context, H4XAccessibilityService::class.java).flattenToShortString()
+
+    private fun matchesComponent(entry: String, context: Context): Boolean =
+        entry.equals(component(context), ignoreCase = true) ||
+            entry.equals(componentShort(context), ignoreCase = true)
+
     private fun enabledList(context: Context): List<String> =
         (Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
             ?: "").split(':').filter { it.isNotBlank() }
+
+    fun adbGrantCommand(context: Context): String =
+        "adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"
 
     fun onConnected(context: Context) {
         wasEverConnected = true
@@ -71,7 +81,7 @@ object AccessibilityGuardian {
             return true
         }
         val prefs = H4XPreferences(app)
-        val listedInSettings = enabledList(app).any { it.equals(component(app), true) }
+        val listedInSettings = enabledList(app).any { matchesComponent(it, app) }
 
         // Only guard/alert if keep-alive is ON and the user actually turned Accessibility on before.
         val wanted = prefs.isAccessibilityKeepAlive() &&
@@ -82,24 +92,27 @@ object AccessibilityGuardian {
         }
 
         if (hasSecurePermission(app)) {
-            repeat(2) { attempt ->
+            repeat(3) { attempt ->
                 val rebound = runCatching {
                     val comp = component(app)
                     val cr = app.contentResolver
                     val current = enabledList(app)
-                    if (current.any { it.equals(comp, true) }) {
-                        val without = current.filterNot { it.equals(comp, true) }
+                    // First ensure global accessibility master flag is ON.
+                    Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+                    if (current.any { matchesComponent(it, app) }) {
+                        val without = current.filterNot { matchesComponent(it, app) }
                         Settings.Secure.putString(
                             cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, without.joinToString(":")
                         )
-                        Thread.sleep(350L + attempt * 250L)
+                        Thread.sleep(450L + attempt * 300L)
                     }
-                    val now = enabledList(app).filterNot { it.equals(comp, true) } + comp
+                    val now = enabledList(app).filterNot { matchesComponent(it, app) } + comp
                     Settings.Secure.putString(
                         cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, now.joinToString(":")
                     )
                     Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
-                    Thread.sleep(450L)
+                    // Wait long enough for slow OEM AccessibilityManagerService rebind (ColorOS/MIUI/Vivo).
+                    Thread.sleep(800L + attempt * 400L)
                     H4XAccessibilityService.instance != null
                 }.getOrDefault(false)
                 if (rebound) {

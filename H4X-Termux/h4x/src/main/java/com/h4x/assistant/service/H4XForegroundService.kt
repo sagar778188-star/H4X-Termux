@@ -28,6 +28,7 @@ class H4XForegroundService : Service() {
     private var watchdogThread: HandlerThread? = null
     private var watchdogHandler: Handler? = null
     private var a11yObserver: ContentObserver? = null
+    private var unlockReceiver: android.content.BroadcastReceiver? = null
     private var callMonitor: CallStateMonitor? = null
 
     private val watchdogTick = object : Runnable {
@@ -68,9 +69,32 @@ class H4XForegroundService : Service() {
                 observer
             )
         }
+
+        // Re-check immediately when screen turns on / unlocks (OEMs often suspend Accessibility while idle).
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                h.postDelayed({
+                    runCatching { AccessibilityGuardian.ensureEnabled(applicationContext) }
+                }, 600L)
+            }
+        }
+        unlockReceiver = receiver
+        val filter = android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(receiver, filter)
+            }
+        }
     }
 
     private fun stopWatchdog() {
+        unlockReceiver?.let { r -> runCatching { unregisterReceiver(r) } }
+        unlockReceiver = null
         a11yObserver?.let { o -> runCatching { contentResolver.unregisterContentObserver(o) } }
         a11yObserver = null
         watchdogHandler?.removeCallbacksAndMessages(null)
