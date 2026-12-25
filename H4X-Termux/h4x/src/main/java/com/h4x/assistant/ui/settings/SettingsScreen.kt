@@ -497,7 +497,7 @@ private fun QuickStatusText(
 }
 
 @Composable
-private fun SettingsActionRow(
+internal fun SettingsActionRow(
     label: String,
     value: String,
     accent: Color,
