@@ -51,6 +51,7 @@ class H4XFloatingOverlayService : Service() {
     private var detailText: TextView? = null
     private var talkBtn: TextView? = null
     private var muteBtn: TextView? = null
+    private var gameBtn: TextView? = null
     private var params: WindowManager.LayoutParams? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -101,7 +102,7 @@ class H4XFloatingOverlayService : Service() {
     private fun buildOverlayView() {
         val density = resources.displayMetrics.density
         val bubblePx = (54 * density).toInt()
-        val hudWidthPx = (232 * density).toInt()
+        val hudWidthPx = (268 * density).toInt()
         val marginPx = (10 * density).toInt()
         val screenW = resources.displayMetrics.widthPixels
         val screenH = resources.displayMetrics.heightPixels
@@ -165,11 +166,15 @@ class H4XFloatingOverlayService : Service() {
             }
             runCatching { startActivity(launch) }
         }
+        val game = makeChip("game", 0x334DFFB8, 0xFF4DFFB8.toInt()) {
+            controller.toggleGamingMode(launchGame = false)
+        }
+        gameBtn = game
         val minBtn = makeChip("−", 0x18FFFFFF, 0xFF94A3B8.toInt()) {
             setHudExpanded(false)
         }
 
-        listOf(talk, mute, termBtn, appBtn, minBtn).forEachIndexed { idx, btn ->
+        listOf(talk, mute, game, termBtn, appBtn, minBtn).forEachIndexed { idx, btn ->
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -313,7 +318,7 @@ class H4XFloatingOverlayService : Service() {
         val density = resources.displayMetrics.density
         val marginPx = (10 * density).toInt()
         val screenW = resources.displayMetrics.widthPixels
-        val widthNow = root.width.takeIf { it > 0 } ?: (if (hudExpanded) (232 * density).toInt() else (54 * density).toInt())
+        val widthNow = root.width.takeIf { it > 0 } ?: (if (hudExpanded) (268 * density).toInt() else (54 * density).toInt())
         val targetX = if (dockedRight) (screenW - widthNow - marginPx).coerceAtLeast(0) else marginPx
 
         ValueAnimator.ofInt(lp.x, targetX).apply {
@@ -328,6 +333,12 @@ class H4XFloatingOverlayService : Service() {
     }
 
     private fun observeState() {
+        scope.launch {
+            controller.gamingModeRunning.collect { gRunning ->
+                gameBtn?.text = if (gRunning) "stop" else "game"
+                gameBtn?.setTextColor(if (gRunning) 0xFFFF6B81.toInt() else 0xFF4DFFB8.toInt())
+            }
+        }
         scope.launch {
             combine(
                 controller.orbState,

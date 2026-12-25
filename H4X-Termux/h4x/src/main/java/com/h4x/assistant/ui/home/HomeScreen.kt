@@ -125,8 +125,10 @@ fun HomeScreen(
     transientError: String?,
     speakerVerdict: OwnerVoiceGuard.SpeakerVerdict = OwnerVoiceGuard.SpeakerVerdict.UNENROLLED,
     phoneTaskRunning: Boolean = false,
+    gamingModeRunning: Boolean = false,
     actionLog: List<com.h4x.assistant.tools.ToolDispatcher.AuditEntry> = emptyList(),
     onStopTask: () -> Unit = {},
+    onToggleGamingMode: () -> Unit = {},
     onOrbTap: () -> Unit,
     onEndSession: () -> Unit,
     onToggleMute: () -> Unit,
@@ -467,6 +469,12 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(13.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    FloatingTextButton(
+                        label = if (gamingModeRunning) "Game ON" else "Game",
+                        color = if (gamingModeRunning) palette.success else palette.accentCyan,
+                        onClick = onToggleGamingMode
+                    )
+
                     val isPersonal = talkMode == "personal"
                     FloatingTextButton(
                         label = if (isPersonal) "Personal" else "Public",

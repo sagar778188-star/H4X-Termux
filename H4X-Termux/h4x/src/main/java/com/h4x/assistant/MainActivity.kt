@@ -128,6 +128,7 @@ class MainActivity : ComponentActivity() {
             val transientError by controller.transientError.collectAsState()
             val speakerVerdict by controller.speakerVerdict.collectAsState()
             val phoneTaskRunning by controller.phoneTaskRunning.collectAsState()
+            val gamingModeRunning by controller.gamingModeRunning.collectAsState()
             val actionLog by controller.actionLog.collectAsState()
 
             var route by remember { mutableStateOf(Route.HOME) }
@@ -169,8 +170,10 @@ class MainActivity : ComponentActivity() {
                                 transientError = transientError,
                                 speakerVerdict = speakerVerdict,
                                 phoneTaskRunning = phoneTaskRunning,
+                                gamingModeRunning = gamingModeRunning,
                                 actionLog = actionLog,
                                 onStopTask = { controller.cancelActiveTask() },
+                                onToggleGamingMode = { controller.toggleGamingMode(launchGame = true) },
                                 onOrbTap = { controller.toggleManualSession() },
                                 onEndSession = { controller.endLiveSession() },
                                 onToggleMute = { controller.toggleMicMute() },

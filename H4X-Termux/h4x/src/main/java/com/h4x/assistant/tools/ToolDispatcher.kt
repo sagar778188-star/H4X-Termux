@@ -45,12 +45,18 @@ class ToolDispatcher(
         eng.onStatusUpdate = { msg ->
             onToolSummary?.invoke("gaming_mode", msg)
         }
+        eng.onRunningChanged = { running ->
+            onGamingRunningChanged?.invoke(running)
+        }
     }
     private val memoryStore = ConversationMemoryStore.get(context.applicationContext)
     private val executor = Executors.newSingleThreadExecutor()
 
     @Volatile
     var onScreenImageCaptured: ((ByteArray) -> Unit)? = null
+
+    @Volatile
+    var onGamingRunningChanged: ((Boolean) -> Unit)? = null
 
     @Volatile
     var guestVoiceLocked: Boolean = false
@@ -84,6 +90,11 @@ class ToolDispatcher(
     }
 
     fun isGamingRunning(): Boolean = gameEngine.isRunning()
+
+    fun startGamingMode(style: String = "calm", launchGame: Boolean = true): JsonObject =
+        gameEngine.start(style = style, launchGame = launchGame)
+
+    fun stopGamingMode(): JsonObject = gameEngine.stop()
 
     fun captureScreenJpegForVision(): ByteArray? {
         return screenInspector.captureScreenJpeg(maxDim = 384, quality = 42)

@@ -93,12 +93,18 @@ class H4XController private constructor(context: Context) {
     private val _phoneTaskRunning = MutableStateFlow(false)
     val phoneTaskRunning: StateFlow<Boolean> = _phoneTaskRunning.asStateFlow()
 
+    private val _gamingModeRunning = MutableStateFlow(false)
+    val gamingModeRunning: StateFlow<Boolean> = _gamingModeRunning.asStateFlow()
+
     private val _actionLog = MutableStateFlow<List<com.h4x.assistant.tools.ToolDispatcher.AuditEntry>>(emptyList())
     val actionLog: StateFlow<List<com.h4x.assistant.tools.ToolDispatcher.AuditEntry>> = _actionLog.asStateFlow()
 
     init {
         toolDispatcher.onAuditUpdated = { entries ->
             _actionLog.value = entries
+        }
+        toolDispatcher.onGamingRunningChanged = { running ->
+            _gamingModeRunning.value = running
         }
         com.h4x.assistant.live.GeminiLiveClient.prewarmDns()
     }
@@ -490,8 +496,29 @@ class H4XController private constructor(context: Context) {
     fun cancelActiveTask() {
         toolDispatcher.cancel()
         _phoneTaskRunning.value = false
+        _gamingModeRunning.value = false
         H4XForegroundService.updateNotificationState(appContext, taskRunning = false)
         showTransientError("stopped by user")
+    }
+
+    fun toggleGamingMode(launchGame: Boolean = true, style: String = "calm") {
+        micExecutor.execute {
+            if (toolDispatcher.isGamingRunning()) {
+                toolDispatcher.stopGamingMode()
+                _gamingModeRunning.value = false
+                showTransientError("gaming mode stopped")
+                return@execute
+            }
+            val res = toolDispatcher.startGamingMode(style = style, launchGame = launchGame)
+            val ok = res.get("ok")?.asBoolean == true
+            if (!ok) {
+                val hint = res.get("hint")?.asString ?: "could not start gaming mode"
+                showTransientError(hint)
+            } else {
+                _gamingModeRunning.value = true
+                showTransientError("gaming mode ON ($style)")
+            }
+        }
     }
 
     fun stopAll() {
