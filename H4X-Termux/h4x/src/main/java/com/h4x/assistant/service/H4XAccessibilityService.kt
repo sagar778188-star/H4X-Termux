@@ -31,9 +31,12 @@ class H4XAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Ultra-light signal only (no binder calls): lets LiveVoiceSession capture a fresh frame immediately.
+        // Ultra-light signal only (no binder calls): tracks foreground app + frame change seq.
         val pkg = event?.packageName?.toString()
         if (!pkg.isNullOrEmpty() && pkg != packageName) {
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                currentForegroundPackage = pkg
+            }
             screenChangeSeq++
         }
     }
@@ -81,6 +84,10 @@ class H4XAccessibilityService : AccessibilityService() {
 
         @Volatile
         var screenChangeSeq: Long = 0L
+            private set
+
+        @Volatile
+        var currentForegroundPackage: String = ""
             private set
 
         fun isEnabled(context: Context): Boolean {

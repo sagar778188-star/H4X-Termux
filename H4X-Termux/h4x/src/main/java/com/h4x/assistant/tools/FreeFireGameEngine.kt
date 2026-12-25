@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.view.Display
 import androidx.core.content.ContextCompat
 import com.google.gson.JsonObject
+import com.h4x.assistant.data.ConversationMemoryStore
 import com.h4x.assistant.service.H4XAccessibilityService
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
@@ -15,15 +16,14 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Live AI Game Coach for Free Fire (and any game on screen).
+ * Safe Live AI Game Coach for Free Fire (and any game on screen).
  *
- * Replaces blind automated tapping with a safe, fair-play voice coach:
+ * Key fixes in v0.155.0:
+ * - Anti-hallucination foreground gate: waits until Free Fire is ACTUALLY open & in landscape
+ *   before sending any coaching cue (never claims "main CS mode me hun / gun le rahi hun" on Home/loading screen!).
+ * - Watch-and-Learn integration: pulls saved "game_lesson" facts learned from YouTube gameplay videos
+ *   or user instructions straight from ConversationMemoryStore and applies them during live coaching.
  * - ZERO automated touches / ZERO dispatchGesture() calls / ZERO anti-cheat ban risk.
- * - Captures compact live frames via AccessibilityService.takeScreenshot() every ~3.2 s
- *   and streams them to Gemini Live so Sara sees your real weapons, CS buy shop, HP bar,
- *   safe zone, cover, and sightlines.
- * - Sends a crisp tactical coaching hint so Sara gives brief 1-sentence Hindi/Hinglish callouts
- *   when something important happens (and stays quiet otherwise).
  */
 class FreeFireGameEngine(private val context: Context) {
 
@@ -44,8 +44,16 @@ class FreeFireGameEngine(private val context: Context) {
     private var activeStyle = "calm"
     private var lastFrameHash = 0
     private var lastStatusMs = 0L
+    private var targetPackage: String? = null
+    private var coachingCueSentForGame = false
 
     fun isRunning(): Boolean = running.get()
+
+    fun isFreeFirePkg(pkg: String): Boolean {
+        val p = pkg.lowercase().trim()
+        if (p.isEmpty()) return false
+        return p.contains("freefire") || (targetPackage != null && p.equals(targetPackage, ignoreCase = true))
+    }
 
     fun findFreeFirePackage(): String? {
         val pm = context.packageManager
@@ -95,33 +103,66 @@ class FreeFireGameEngine(private val context: Context) {
         }
 
         val foundPkg = findFreeFirePackage()
-        if (launchGame && foundPkg != null) {
+        targetPackage = foundPkg
+
+        if (launchGame) {
+            if (foundPkg == null) {
+                return JsonObject().apply {
+                    addProperty("ok", false)
+                    addProperty("error", "game_not_installed")
+                    addProperty("hint", "Free Fire / Free Fire Max was not found in launcher apps.")
+                }
+            }
             val launchIntent = context.packageManager.getLaunchIntentForPackage(foundPkg)
-            if (launchIntent != null) {
-                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-                runCatching { context.startActivity(launchIntent) }
+            if (launchIntent == null) {
+                return JsonObject().apply {
+                    addProperty("ok", false)
+                    addProperty("error", "launch_failed")
+                    addProperty("hint", "Could not create launch intent for $foundPkg.")
+                }
+            }
+            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            val launched = runCatching {
+                context.startActivity(launchIntent)
+                true
+            }.getOrDefault(false)
+            if (!launched) {
+                return JsonObject().apply {
+                    addProperty("ok", false)
+                    addProperty("error", "launch_failed")
+                    addProperty("hint", "Failed to open $foundPkg.")
+                }
             }
         }
 
         if (running.getAndSet(true)) {
-            sendCueForStyle(activeStyle)
+            if (coachingCueSentForGame) {
+                sendRealGameCue(activeStyle)
+            }
             emitStatus("Coach style updated: $activeStyle.")
             return JsonObject().apply {
                 addProperty("ok", true)
                 addProperty("status", "already_running")
                 addProperty("mode", "live_coach")
                 addProperty("style", activeStyle)
-                addProperty("message", "Live Game Coach is already active ($activeStyle). Watching screen only — no auto-taps.")
+                addProperty("message", "Live Game Coach already running ($activeStyle). Watching real screen only.")
             }
         }
 
         lastFrameHash = 0
+        coachingCueSentForGame = false
         onRunningChanged?.invoke(true)
-        emitStatus("Live Game Coach ON ($activeStyle) · watching screen only")
-        sendCueForStyle(activeStyle)
+        emitStatus("Waiting for Free Fire screen to open…")
+
+        // Send a strict WAITING note (NOT "CS mode"!) so Sara never hallucinates before the game opens.
+        onCoachingCue?.invoke(
+            "[GAME COACH STARTING: Free Fire is opening right now. " +
+                "Do NOT say you are in CS mode, buying guns, or playing a match! " +
+                "Just say briefly that you are opening Free Fire and waiting for the screen to load.]"
+        )
 
         workerThread = Thread({
-            runCoachLoop(service)
+            runCoachLoop(service, expectGamePkg = launchGame && foundPkg != null)
         }, "SaraGameCoachLoop").apply { start() }
 
         return JsonObject().apply {
@@ -131,7 +172,7 @@ class FreeFireGameEngine(private val context: Context) {
             addProperty("package", foundPkg ?: "current_screen")
             addProperty(
                 "message",
-                "Live AI Game Coach started ($activeStyle). I will watch your screen and give short tactical Hindi/Hinglish callouts (guns/CS buy, cover, heal, gloo wall, zone rotation) while you play. Safe & zero automated taps."
+                "Opening Free Fire for Live AI Game Coach ($activeStyle). Waiting for the actual game screen before giving callouts. Zero auto-taps, zero fake match claims."
             )
         }
     }
@@ -141,9 +182,10 @@ class FreeFireGameEngine(private val context: Context) {
         workerThread?.interrupt()
         workerThread = null
         lastFrameHash = 0
+        coachingCueSentForGame = false
         onRunningChanged?.invoke(false)
         if (wasRunning) {
-            onCoachingCue?.invoke("[GAME COACH OFF: Stop giving game callouts and return to normal chat.]")
+            onCoachingCue?.invoke("[GAME COACH OFF: Stop giving game callouts and return to normal conversation.]")
             emitStatus("Live Game Coach stopped.")
         }
         return JsonObject().apply {
@@ -160,37 +202,71 @@ class FreeFireGameEngine(private val context: Context) {
             addProperty("error", "auto_tap_disabled")
             addProperty(
                 "hint",
-                "Automated tapping was replaced by safe Live AI Game Coach. Give voice callouts for '$rawAction' instead of tapping the game screen."
+                "Automated combat tapping is disabled (slow Android screenshots + anti-cheat ban risk). Give honest voice coaching for '$rawAction' instead."
             )
         }
     }
 
-    private fun sendCueForStyle(style: String) {
+    private fun sendRealGameCue(style: String) {
+        val learnedLessons = runCatching {
+            ConversationMemoryStore.get(context).facts.value
+                .filter { it.category.equals("game_lesson", ignoreCase = true) || it.category.equals("game", ignoreCase = true) }
+                .take(8)
+                .joinToString("\n") { "- ${it.fact}" }
+        }.getOrDefault("")
+
+        val lessonBlock = if (learnedLessons.isNotBlank()) {
+            "\nSaved lessons learned from past videos/training:\n$learnedLessons"
+        } else {
+            ""
+        }
+
         val focus = when (style) {
-            "cs" -> "Focus on Clash Squad buy-phase picks (UMP/MP40/M1887 + vest/helmet/gloo), team trades, tight angles, and round economy."
-            "rush" -> "Focus on aggressive close-range timing, gloo-wall cover before pushing, flanking, and quick reloads."
-            "sniper" -> "Focus on high-ground angles, scope positioning, peek-and-cover rhythm, and switching secondary when pushed."
+            "cs" -> "When CS buy phase is visibly open, suggest smart picks (UMP/MP40/M1887 + vest/helmet/gloo). When in lobby, say lobby."
+            "rush" -> "Focus on close-range timing, gloo-wall cover before pushing, flanking, and quick reloads."
+            "sniper" -> "Focus on high-ground angles, peek-and-cover timing, and secondary weapon switching."
             else -> "Focus on calm survival: safe-zone rotation, cover/gloo reminders, low-HP healing, loot upgrades, and enemy awareness."
         }
         onCoachingCue?.invoke(
-            "[GAME COACH MODE ON ($style): Live game screenshots are streaming every ~3 s. " +
-                "Act as a sharp, calm Hindi/Hinglish Free Fire coach! $focus " +
-                "Give ONLY short 1-sentence tactical callouts when you actually see something useful on screen (HP low, zone, buy shop, enemy angle, weapon upgrade). " +
-                "If nothing important changed, stay quiet so you do not spam the player. Never claim to press buttons for them.]"
+            "[REAL GAME SCREEN NOW VISIBLE ($style): " +
+                "STRICT HONESTY RULE: ONLY describe what is LITERALLY visible in the screenshot! " +
+                "If it is a loading screen, login screen, or main lobby, say so calmly — NEVER pretend to be in CS mode, buying guns, or fighting enemies! " +
+                "Do NOT say 'I am pressing' or 'I am playing' — you are a voice coach watching the player's screen. " +
+                "Give ONLY short 1-sentence Hindi/Hinglish callouts when something actually matters. $focus$lessonBlock]"
         )
     }
 
-    private fun runCoachLoop(service: H4XAccessibilityService) {
+    private fun runCoachLoop(service: H4XAccessibilityService, expectGamePkg: Boolean) {
         try {
-            // Let the game finish switching to landscape / loading screen.
-            Thread.sleep(1800L)
+            Thread.sleep(2200L)
+            var waitingNoticeSent = false
             while (running.get()) {
-                val frameJpeg = captureCompactJpeg(service)
-                if (frameJpeg != null && frameJpeg.isNotEmpty()) {
-                    val hash = frameJpeg.size * 31 + frameJpeg.contentHashCode()
+                val fgPkg = H4XAccessibilityService.currentForegroundPackage
+                val inGame = !expectGamePkg || fgPkg.isEmpty() || isFreeFirePkg(fgPkg)
+
+                val captured = captureCompactJpeg(service)
+                if (captured != null) {
+                    val (jpegBytes, isLandscape) = captured
+                    if (!inGame || (expectGamePkg && !isLandscape)) {
+                        if (!waitingNoticeSent) {
+                            waitingNoticeSent = true
+                            emitStatus("Waiting for Free Fire match/landscape screen…")
+                        }
+                        Thread.sleep(1500L)
+                        continue
+                    }
+
+                    // First confirmed real game frame -> send the anti-hallucination coach cue ONCE!
+                    if (!coachingCueSentForGame) {
+                        coachingCueSentForGame = true
+                        emitStatus("Free Fire detected — Live Coach watching ($activeStyle).")
+                        sendRealGameCue(activeStyle)
+                    }
+
+                    val hash = jpegBytes.size * 31 + jpegBytes.contentHashCode()
                     if (hash != lastFrameHash) {
                         lastFrameHash = hash
-                        onFrameCaptured?.invoke(frameJpeg)
+                        onFrameCaptured?.invoke(jpegBytes)
                     }
                 }
                 Thread.sleep(COACH_FRAME_INTERVAL_MS)
@@ -200,14 +276,15 @@ class FreeFireGameEngine(private val context: Context) {
             emitStatus("Live Game Coach paused.")
         } finally {
             running.set(false)
+            coachingCueSentForGame = false
             onRunningChanged?.invoke(false)
         }
     }
 
-    private fun captureCompactJpeg(service: H4XAccessibilityService): ByteArray? {
+    private fun captureCompactJpeg(service: H4XAccessibilityService): Pair<ByteArray, Boolean>? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val latch = CountDownLatch(1)
-        var jpegBytes: ByteArray? = null
+        var result: Pair<ByteArray, Boolean>? = null
         val executor = ContextCompat.getMainExecutor(context)
         runCatching {
             service.takeScreenshot(
@@ -219,6 +296,7 @@ class FreeFireGameEngine(private val context: Context) {
                         try {
                             val raw = Bitmap.wrapHardwareBuffer(hw, screenshot.colorSpace)
                             if (raw != null) {
+                                val isLandscape = raw.width >= raw.height
                                 val sw = raw.copy(Bitmap.Config.ARGB_8888, false)
                                 raw.recycle()
                                 if (sw != null) {
@@ -238,7 +316,7 @@ class FreeFireGameEngine(private val context: Context) {
                                     scaled.compress(Bitmap.CompressFormat.JPEG, COACH_JPEG_QUALITY, out)
                                     if (scaled !== sw) scaled.recycle()
                                     sw.recycle()
-                                    jpegBytes = out.toByteArray()
+                                    result = out.toByteArray() to isLandscape
                                 }
                             }
                         } catch (_: Throwable) {
@@ -255,7 +333,7 @@ class FreeFireGameEngine(private val context: Context) {
             )
         }.onFailure { latch.countDown() }
         latch.await(1100L, TimeUnit.MILLISECONDS)
-        return jpegBytes
+        return result
     }
 
     private fun emitStatus(msg: String) {
@@ -266,8 +344,8 @@ class FreeFireGameEngine(private val context: Context) {
     }
 
     companion object {
-        private const val COACH_FRAME_INTERVAL_MS = 3_200L
+        private const val COACH_FRAME_INTERVAL_MS = 3_000L
         private const val COACH_MAX_DIM = 512
-        private const val COACH_JPEG_QUALITY = 55
+        private const val COACH_JPEG_QUALITY = 58
     }
 }

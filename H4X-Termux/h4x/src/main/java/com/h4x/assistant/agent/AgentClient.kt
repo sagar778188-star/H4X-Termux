@@ -87,6 +87,7 @@ class AgentClient(context: Context, private val prefs: H4XPreferences) {
         }
         return try {
             when {
+                provider == AgentProviders.GEMINI -> runGemini(task, sink)
                 provider == AgentProviders.QWEN_LOCAL || prefs.getAiEngineMode() == "qwen_offline" ->
                     runLocalQwen(task, sink)
                 provider == AgentProviders.OPENAI -> runOpenAi(task, sink)
@@ -124,6 +125,12 @@ class AgentClient(context: Context, private val prefs: H4XPreferences) {
         val base = "${H4XConstants.GEMINI_REST_BASE}/$model:streamGenerateContent?alt=sse"
         var lastError: String? = null
 
+        if (!apiKey.isNullOrBlank()) {
+            val req = Request.Builder().url("$base&key=$apiKey").post(body).build()
+            val err = stream(req, sink) { data -> geminiText(data) }
+            if (err == null) return
+            lastError = err
+        }
         if (bearer != null) {
             val req = Request.Builder().url(base)
                 .header("Authorization", "Bearer $bearer")
@@ -131,12 +138,6 @@ class AgentClient(context: Context, private val prefs: H4XPreferences) {
             val ok = stream(req, sink) { data -> geminiText(data) }
             if (ok == null) return
             lastError = ok
-        }
-        if (!apiKey.isNullOrBlank()) {
-            val req = Request.Builder().url("$base&key=$apiKey").post(body).build()
-            val err = stream(req, sink) { data -> geminiText(data) }
-            if (err == null) return
-            lastError = err
         }
         val cliCreds = File("/data/data/com.termux/files/home/.gemini/oauth_creds.json")
         if (cliCreds.exists()) {
