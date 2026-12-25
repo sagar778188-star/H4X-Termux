@@ -326,9 +326,9 @@ class GeminiLiveClient(
             add("inputAudioTranscription", JsonObject())
             add("outputAudioTranscription", JsonObject())
             add("contextWindowCompression", JsonObject().apply {
-                addProperty("triggerTokens", 12000)
+                addProperty("triggerTokens", 28000)
                 add("slidingWindow", JsonObject().apply {
-                    addProperty("targetTokens", 6000)
+                    addProperty("targetTokens", 20000)
                 })
             })
             if (includeTools) {

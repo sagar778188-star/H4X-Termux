@@ -143,6 +143,8 @@ class LiveVoiceSession(
 
         toolDispatcher.resetTaskState()
         initSpeakerMonitor()
+        // Restore valid persisted Gemini Live resumption handle so reopening after a break keeps context.
+        resumeHandle = com.h4x.assistant.data.ConversationMemoryStore.get(context).loadValidResumptionHandle()
         pendingToolScreenshot = null
         pendingCoachingCue = null
         toolDispatcher.onScreenImageCaptured = { jpeg ->
@@ -412,7 +414,10 @@ class LiveVoiceSession(
             resumptionHandle = resumeHandle,
             listener = object : GeminiLiveClient.Listener {
                 override fun onResumptionHandle(handle: String) {
-                    if (client === newClient) resumeHandle = handle
+                    if (client === newClient) {
+                        resumeHandle = handle
+                        com.h4x.assistant.data.ConversationMemoryStore.get(context).saveResumptionHandle(handle)
+                    }
                 }
 
                 override fun onSetupComplete() {
@@ -527,8 +532,9 @@ class LiveVoiceSession(
                     if (!active.get() || client !== newClient) return
                     lastTransientError = errorSummary
                     if (!isTransient && resumeHandle != null && reconnectCount < MAX_RECONNECTS) {
-                        // Saved resume handle may be stale: retry once as a fresh session.
+                        // Saved resume handle may be stale: clear persisted handle & rebuild from full memory block.
                         resumeHandle = null
+                        com.h4x.assistant.data.ConversationMemoryStore.get(context).clearResumptionHandle()
                         reconnectCount++
                         scope.launch {
                             delay(300L)
@@ -598,7 +604,10 @@ class LiveVoiceSession(
 
     private fun reconnectQuietly(resume: Boolean = false) {
         val apiKey = prefs.getApiKey() ?: return
-        if (!resume) resumeHandle = null
+        if (!resume) {
+            resumeHandle = null
+            com.h4x.assistant.data.ConversationMemoryStore.get(context).clearResumptionHandle()
+        }
         client?.close(1000, "reconnect")
         client = null
         if (active.get()) {

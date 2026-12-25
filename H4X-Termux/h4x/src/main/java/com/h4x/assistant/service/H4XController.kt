@@ -479,6 +479,7 @@ class H4XController private constructor(context: Context) {
         }
 
         micExecutor.execute {
+            memoryStore.recordTurn("user", text)
             val running = activeSession
             if (running != null) {
                 running.sendUserText(promptToSend)
@@ -607,6 +608,8 @@ class H4XController private constructor(context: Context) {
 
     private fun handleSessionFinished() {
         micExecutor.execute {
+            resetStreamingTurnIds()
+            memoryStore.maybeSummarizeInBackground(prefs.getApiKey())
             H4XForegroundService.dismissIncomingCallNotification(appContext)
             activeSession = null
             _inLiveSession.value = false
@@ -617,7 +620,6 @@ class H4XController private constructor(context: Context) {
             _audioLevel.value = 0f
             _phoneTaskRunning.value = false
             _speakerVerdict.value = OwnerVoiceGuard.SpeakerVerdict.UNENROLLED
-            resetStreamingTurnIds()
             if (prefs.isWakeWordEnabled() && hasRecordAudioPermission()) {
                 H4XForegroundService.updateNotificationState(appContext, taskRunning = false)
                 wakeWordEngine.start(
@@ -633,10 +635,23 @@ class H4XController private constructor(context: Context) {
         scope.launch {
             val currentList = _chatEntries.value.toMutableList()
             val targetId = if (role == ChatRole.USER) activeUserTranscriptId else activeAssistantTranscriptId
+            // CRITICAL FIX: Persist the previous speaker's full turn BEFORE clearing its ID!
             if (role == ChatRole.USER) {
-                activeAssistantTranscriptId = null
+                val finishedAssistantId = activeAssistantTranscriptId
+                if (finishedAssistantId != null) {
+                    currentList.firstOrNull { it.id == finishedAssistantId }?.let {
+                        memoryStore.recordTurn("assistant", it.text)
+                    }
+                    activeAssistantTranscriptId = null
+                }
             } else {
-                activeUserTranscriptId = null
+                val finishedUserId = activeUserTranscriptId
+                if (finishedUserId != null) {
+                    currentList.firstOrNull { it.id == finishedUserId }?.let {
+                        memoryStore.recordTurn("user", it.text)
+                    }
+                    activeUserTranscriptId = null
+                }
             }
 
             val existingIdx = targetId?.let { id -> currentList.indexOfLast { it.id == id } } ?: -1
@@ -705,6 +720,9 @@ class H4XController private constructor(context: Context) {
         }
         if (aId != null) {
             current.firstOrNull { it.id == aId }?.let { memoryStore.recordTurn("assistant", it.text) }
+        }
+        if (uId != null || aId != null) {
+            memoryStore.maybeSummarizeInBackground(prefs.getApiKey())
         }
     }
 
