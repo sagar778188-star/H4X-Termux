@@ -30,6 +30,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.h4x.assistant.data.ConversationMemoryStore
+import com.h4x.assistant.data.SaraBackupManager
+import com.h4x.assistant.data.SkillsLoader
 import com.h4x.assistant.ui.theme.H4XTypography
 import com.h4x.assistant.ui.theme.LocalH4XPalette
 import java.text.SimpleDateFormat
@@ -111,7 +113,51 @@ fun MemoryScreen(onBack: () -> Unit) {
             Text(text = status, style = H4XTypography.statusMono, color = palette.secondary)
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        val loadedSkills = remember { SkillsLoader.listLoadedSkills(context) }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "backup",
+                style = H4XTypography.statusMono,
+                color = palette.accentCyan,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.accentCyan.copy(alpha = 0.14f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        status = SaraBackupManager.exportBackup(context).message
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+            Text(
+                text = "restore",
+                style = H4XTypography.statusMono,
+                color = palette.success,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.success.copy(alpha = 0.14f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        status = SaraBackupManager.restoreBackup(context).message
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+            Text(
+                text = "skills: ${loadedSkills.size}",
+                style = H4XTypography.statusMono,
+                color = palette.secondary,
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         Column(
             modifier = Modifier

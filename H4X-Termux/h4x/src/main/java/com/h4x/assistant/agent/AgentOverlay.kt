@@ -311,6 +311,18 @@ object AgentOverlay {
             val t = saveToNotes(app, "", lastOutput)
             if (t == null) toast(app, "nothing to save yet")
         }
+        val previewBtn = pill(app, "run", d) {
+            val content = codeView?.text?.toString().orEmpty().ifBlank { lastOutput }
+            if (content.isBlank()) {
+                toast(app, "nothing to preview")
+            } else {
+                com.h4x.assistant.ui.settings.CodePreviewActivity.launch(
+                    app,
+                    lastTask.ifBlank { "Live Preview" },
+                    content
+                )
+            }
+        }
         val stop = pill(app, "clear", d) {
             if (running) {
                 client?.cancel()
@@ -324,6 +336,7 @@ object AgentOverlay {
             }
         }
         buttons.addView(editToggle)
+        buttons.addView(previewBtn)
         buttons.addView(copyBtn)
         buttons.addView(saveBtn)
         buttons.addView(stop)

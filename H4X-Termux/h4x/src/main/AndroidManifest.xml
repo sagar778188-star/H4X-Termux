@@ -94,6 +94,12 @@
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <activity
+            android:name="com.h4x.assistant.ui.settings.CodePreviewActivity"
+            android:exported="false"
+            android:label="Live Preview"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+
         <service
             android:name="com.h4x.assistant.service.H4XForegroundService"
             android:exported="false"

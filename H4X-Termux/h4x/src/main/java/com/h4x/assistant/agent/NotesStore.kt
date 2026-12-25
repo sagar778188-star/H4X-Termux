@@ -71,6 +71,16 @@ class NotesStore private constructor(context: Context) {
         _notes.value = next
     }
 
+    @Synchronized
+    fun mergeNotes(incoming: List<Note>): Int {
+        val merged = (incoming + _notes.value)
+            .distinctBy { it.id.ifBlank { "${it.title}|${it.createdAt}" } }
+            .sortedByDescending { it.createdAt }
+        persist(merged)
+        _notes.value = merged
+        return merged.size
+    }
+
     companion object {
         @Volatile
         private var instance: NotesStore? = null

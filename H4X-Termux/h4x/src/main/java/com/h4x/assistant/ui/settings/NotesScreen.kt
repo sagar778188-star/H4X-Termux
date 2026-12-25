@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.h4x.assistant.agent.AgentOverlay
 import com.h4x.assistant.agent.NotesStore
+import com.h4x.assistant.ui.components.RichCodeText
 import com.h4x.assistant.ui.theme.H4XTypography
 import com.h4x.assistant.ui.theme.LocalH4XPalette
 import java.text.SimpleDateFormat
@@ -93,17 +94,31 @@ fun NotesScreen(onBack: () -> Unit) {
                         style = H4XTypography.statusMono,
                         color = palette.secondary
                     )
-                    Text(
-                        text = if (open) note.content else note.content.take(160),
-                        style = H4XTypography.statusMono.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
-                        color = palette.primary,
-                        maxLines = if (open) Int.MAX_VALUE else 4
-                    )
                     if (open) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                        RichCodeText(
+                            text = note.content,
+                            textStyle = H4XTypography.statusMono.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+                            textColor = palette.primary,
+                            previewTitle = note.title
+                        )
+                    } else {
+                        Text(
+                            text = note.content.take(160),
+                            style = H4XTypography.statusMono.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
+                            color = palette.primary,
+                            maxLines = 4
+                        )
+                    }
+                    if (open) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                             NoteAction("copy") {
                                 clipboard.setText(AnnotatedString(note.content))
                                 info = "copied"
+                            }
+                            if (CodePreviewActivity.isPreviewable(note.content)) {
+                                NoteAction("preview") {
+                                    CodePreviewActivity.launch(context, note.title, note.content)
+                                }
                             }
                             NoteAction("open note copy") {
                                 val err = AgentOverlay.openBlankOrLatest(context, note.title, note.content)

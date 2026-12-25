@@ -621,13 +621,24 @@ fun HomeScreen(
                                 style = H4XTypography.captionMono.copy(fontWeight = FontWeight.Bold),
                                 color = roleAccent
                             )
-                            Text(
-                                text = entry.text,
-                                style = H4XTypography.bodyLight,
-                                color = palette.primary,
-                                textAlign = if (isUser) TextAlign.End else TextAlign.Start,
-                                modifier = Modifier.fillMaxWidth(0.92f)
-                            )
+                            if (!isUser && entry.text.contains("```")) {
+                                com.h4x.assistant.ui.components.RichCodeText(
+                                    text = entry.text,
+                                    textStyle = H4XTypography.bodyLight,
+                                    textColor = palette.primary,
+                                    textAlign = TextAlign.Start,
+                                    previewTitle = "Sara Preview",
+                                    modifier = Modifier.fillMaxWidth(0.96f)
+                                )
+                            } else {
+                                Text(
+                                    text = entry.text,
+                                    style = H4XTypography.bodyLight,
+                                    color = palette.primary,
+                                    textAlign = if (isUser) TextAlign.End else TextAlign.Start,
+                                    modifier = Modifier.fillMaxWidth(0.92f)
+                                )
+                            }
                         }
                     }
                 }

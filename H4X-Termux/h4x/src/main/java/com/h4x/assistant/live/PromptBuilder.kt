@@ -3,6 +3,7 @@ package com.h4x.assistant.live
 import android.content.Context
 import com.h4x.assistant.data.ConversationMemoryStore
 import com.h4x.assistant.data.H4XConstants
+import com.h4x.assistant.data.SkillsLoader
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -121,11 +122,13 @@ SECURITY LEARNING & SAFETY
         }
 
         val memBlockRaw = ConversationMemoryStore.get(context).buildPromptMemoryBlock()
-        val memBlock = if (memBlockRaw.isBlank()) {
+        val memBlockBase = if (memBlockRaw.isBlank()) {
             "(No saved facts yet—save key details {{USER_NAME}} shares via `remember_fact`.)"
         } else {
             memBlockRaw
         }
+        val skillsBlock = SkillsLoader.buildPromptSkillsBlock(context)
+        val memBlock = if (skillsBlock.isNotBlank()) "$memBlockBase\n\n$skillsBlock" else memBlockBase
 
         return RAW_SYSTEM_PROMPT
             .replace("{{PERSONA_INSTRUCTIONS}}", personaInstructions)

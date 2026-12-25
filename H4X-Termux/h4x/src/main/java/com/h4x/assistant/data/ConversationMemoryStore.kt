@@ -326,6 +326,38 @@ class ConversationMemoryStore private constructor(context: Context) {
         atomicWrite(uiChatFile, gson.toJson(trimmed))
     }
 
+    fun getRollingSummary(): String = rollingSummary
+
+    @Synchronized
+    fun importSnapshot(
+        facts: List<MemoryFact>,
+        turns: List<RecentTurn>,
+        summary: String,
+        uiChat: List<PersistedChatItem>
+    ): Int {
+        val mergedFacts = (facts + _facts.value)
+            .distinctBy { it.fact.trim().lowercase() }
+            .sortedByDescending { it.createdAt }
+            .take(MAX_FACTS)
+        persistFacts(mergedFacts)
+        _facts.value = mergedFacts
+
+        val mergedTurns = (_turns.value + turns)
+            .distinctBy { "${it.role}|${it.atMs}|${it.text.take(80)}" }
+            .sortedBy { it.atMs }
+            .takeLast(MAX_TURNS)
+        persistTurns(mergedTurns)
+        _turns.value = mergedTurns
+
+        if (summary.isNotBlank() && (rollingSummary.isBlank() || summary.length >= rollingSummary.length)) {
+            persistSummary(summary)
+        }
+        if (uiChat.isNotEmpty()) {
+            persistUiChat(uiChat)
+        }
+        return mergedFacts.size
+    }
+
     fun buildPromptMemoryBlock(): String {
         val f = _facts.value.take(45)
         val t = _turns.value.takeLast(40)

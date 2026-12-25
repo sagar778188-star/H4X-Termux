@@ -21,14 +21,16 @@ import java.util.concurrent.TimeUnit
 
 object AgentProviders {
     const val GEMINI = "gemini"
+    const val DEEPSEEK = "deepseek"
     const val OPENAI = "openai"
     const val ANTHROPIC = "anthropic"
     const val QWEN_LOCAL = "qwen_local"
 
-    val all = listOf(GEMINI, QWEN_LOCAL, OPENAI, ANTHROPIC)
+    val all = listOf(GEMINI, DEEPSEEK, QWEN_LOCAL, OPENAI, ANTHROPIC)
 
     fun label(provider: String): String = when (provider) {
         GEMINI -> "gemini"
+        DEEPSEEK -> "deepseek"
         QWEN_LOCAL -> "qwen offline"
         OPENAI -> "codex / openai"
         ANTHROPIC -> "claude"
@@ -37,6 +39,7 @@ object AgentProviders {
 
     fun defaultModel(provider: String): String = when (provider) {
         GEMINI -> H4XConstants.GEMINI_REST_MODEL
+        DEEPSEEK -> "deepseek-chat"
         QWEN_LOCAL -> "qwen2.5-coder-1.5b-instruct-q5_0.gguf"
         OPENAI -> "gpt-4.1"
         ANTHROPIC -> "claude-sonnet-5-5"
@@ -47,6 +50,7 @@ object AgentProviders {
     fun resolve(name: String?, fallback: String): String {
         val n = name.orEmpty().lowercase()
         return when {
+            n.contains("deepseek") || n.contains("deep seek") -> DEEPSEEK
             n.contains("qwen") || n.contains("local") || n.contains("offline") || n.contains("queen") -> QWEN_LOCAL
             n.contains("codex") || n.contains("openai") || n.contains("gpt") -> OPENAI
             n.contains("claude") || n.contains("anthropic") -> ANTHROPIC
@@ -88,9 +92,22 @@ class AgentClient(context: Context, private val prefs: H4XPreferences) {
         return try {
             when {
                 provider == AgentProviders.GEMINI -> runGemini(task, sink)
+                provider == AgentProviders.DEEPSEEK -> runOpenAiCompatible(
+                    provider = AgentProviders.DEEPSEEK,
+                    endpoint = "https://api.deepseek.com/chat/completions",
+                    missingKeyMsg = "add the deepseek api key in accounts",
+                    task = task,
+                    sink = sink
+                )
                 provider == AgentProviders.QWEN_LOCAL || prefs.getAiEngineMode() == "qwen_offline" ->
                     runLocalQwen(task, sink)
-                provider == AgentProviders.OPENAI -> runOpenAi(task, sink)
+                provider == AgentProviders.OPENAI -> runOpenAiCompatible(
+                    provider = AgentProviders.OPENAI,
+                    endpoint = "https://api.openai.com/v1/chat/completions",
+                    missingKeyMsg = "add the openai api key in accounts",
+                    task = task,
+                    sink = sink
+                )
                 provider == AgentProviders.ANTHROPIC -> runAnthropic(task, sink)
                 else -> runGemini(task, sink)
             }
@@ -170,11 +187,17 @@ class AgentClient(context: Context, private val prefs: H4XPreferences) {
         return sb.toString()
     }
 
-    // ---------------- OpenAI / Codex ----------------
-    private fun runOpenAi(task: String, sink: (String) -> Unit) {
-        val key = prefs.getAgentKey(AgentProviders.OPENAI)
-            ?: throw IllegalStateException("add the openai api key in accounts")
-        val model = prefs.getAgentModel(AgentProviders.OPENAI) ?: AgentProviders.defaultModel(AgentProviders.OPENAI)
+    // ---------------- OpenAI / Codex / DeepSeek ----------------
+    private fun runOpenAiCompatible(
+        provider: String,
+        endpoint: String,
+        missingKeyMsg: String,
+        task: String,
+        sink: (String) -> Unit
+    ) {
+        val key = prefs.getAgentKey(provider)
+            ?: throw IllegalStateException(missingKeyMsg)
+        val model = prefs.getAgentModel(provider) ?: AgentProviders.defaultModel(provider)
         val msgs = JsonArray().apply {
             add(JsonObject().apply { addProperty("role", "system"); addProperty("content", SYSTEM_PROMPT) })
             add(JsonObject().apply { addProperty("role", "user"); addProperty("content", task) })
@@ -184,7 +207,7 @@ class AgentClient(context: Context, private val prefs: H4XPreferences) {
             addProperty("stream", true)
             add("messages", msgs)
         }.toString().toRequestBody(JSON)
-        val req = Request.Builder().url("https://api.openai.com/v1/chat/completions")
+        val req = Request.Builder().url(endpoint)
             .header("Authorization", "Bearer $key")
             .post(body).build()
         val err = stream(req, sink) { data ->

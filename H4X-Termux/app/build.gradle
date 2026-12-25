@@ -44,8 +44,8 @@ android {
     defaultConfig {
         minSdkVersion project.properties.minSdkVersion.toInteger()
         targetSdkVersion project.properties.targetSdkVersion.toInteger()
-        versionCode 155
-        versionName "0.155.0"
+        versionCode 156
+        versionName "0.156.0"
 
         if (appVersionName) versionName = appVersionName
         validateVersionName(versionName)

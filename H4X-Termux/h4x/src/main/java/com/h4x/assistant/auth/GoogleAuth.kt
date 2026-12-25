@@ -51,6 +51,9 @@ object GoogleAuth {
         pendingServer = null
     }
 
+    fun hasClientConfigured(context: Context): Boolean =
+        AccountStore.get(context.applicationContext).clientId().isNotBlank()
+
     fun signIn(context: Context, onResult: (Result<GoogleAccount>) -> Unit) {
         val app = context.applicationContext
         val store = AccountStore.get(app)
@@ -273,22 +276,22 @@ object GoogleAuth {
         val pkg = context.packageName
         val backLink = "intent:#Intent;component=$pkg/com.h4x.assistant.MainActivity;end"
         val title = if (ok) "You have successfully authenticated." else "Sign-in was cancelled."
-        val sub = if (ok) "You can close this tab and return to H4X." else "Go back to H4X and try again."
+        val sub = if (ok) "You can close this tab and return to Sara." else "Go back to Sara and try again."
         return """
             <!doctype html><html><head><meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>H4X</title>
+            <title>Sara</title>
             <style>
               body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
-                   background:#000;color:#fff;font-family:sans-serif;text-align:center;padding:24px}
+                   background:#070c14;color:#fff;font-family:sans-serif;text-align:center;padding:24px}
               h1{font-size:22px;font-weight:600;margin:12px 0}
               p{color:#9aa0a6;font-size:14px}
               a{display:inline-block;margin-top:18px;padding:10px 18px;border-radius:99px;
-                background:#fff;color:#000;text-decoration:none;font-size:14px}
+                background:#38bdf8;color:#051018;font-weight:700;text-decoration:none;font-size:14px}
             </style></head><body><div>
-              <div style="font-size:44px;font-weight:700;letter-spacing:2px">H4X</div>
+              <div style="font-size:40px;font-weight:700;letter-spacing:2px;color:#38bdf8">Sara</div>
               <h1>$title</h1><p>$sub</p>
-              <a href="$backLink">Return to H4X</a>
+              <a href="$backLink">Return to Sara</a>
             </div></body></html>
         """.trimIndent()
     }
