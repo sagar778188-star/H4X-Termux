@@ -74,6 +74,7 @@ fun SettingsScreen(
     onOpenMemory: () -> Unit = {},
     onOpenLocalModel: () -> Unit = {},
     onOpenCallHandling: () -> Unit = {},
+    onOpenWallpapers: () -> Unit = {},
     onPersonaModeChanged: (String) -> Unit = {},
     onRequestCallPermissions: () -> Unit = {}
 ) {
@@ -99,6 +100,14 @@ fun SettingsScreen(
     val memoryStore = remember { ConversationMemoryStore.get(context.applicationContext) }
     val facts by memoryStore.facts.collectAsState()
     val factsCount = facts.size
+    val brainStore = remember { com.h4x.assistant.data.AdaptiveLearningStore.get(context.applicationContext) }
+    val brainState by brainStore.state.collectAsState()
+    val brainStats = remember(brainState, factsCount) { brainStore.getBrainStats(factsCount) }
+    val activeWallId by keepPrefs.wallpaperIdFlow.collectAsState()
+    val activeWallName = remember(activeWallId) {
+        if (activeWallId == com.h4x.assistant.ui.theme.WallpaperCatalog.ID_CUSTOM_GALLERY) "Custom"
+        else com.h4x.assistant.ui.theme.WallpaperCatalog.byId(activeWallId).name
+    }
     val voiceLockMode = keepPrefs.getVoiceLockMode()
     val voiceEnrolled = OwnerVoiceGuard.isEnrolled(context)
     var overlayGranted by remember {
@@ -441,11 +450,21 @@ fun SettingsScreen(
             // SECTION 4: WORKSPACE & DISPLAY
             SettingsSectionHeader(title = "Workspace & Display", accent = palette.accentMagenta)
             SettingsActionRow(
-                label = "Memory",
-                value = "$factsCount saved",
+                label = "Brain & Memory",
+                subtitle = "Self-learning rules, skills & backup",
+                value = "LVL ${brainStats.level} · ${brainStats.totalLearnedCount}",
                 accent = palette.accentViolet,
                 icon = { H4XIcons.Spark(palette.accentViolet, 16.dp) },
                 onClick = onOpenMemory
+            )
+
+            SettingsActionRow(
+                label = "Live Wallpapers",
+                subtitle = "11 anime girl live walls + gallery",
+                value = activeWallName,
+                accent = palette.accentCyan,
+                icon = { H4XIcons.Palette(palette.accentCyan, 16.dp) },
+                onClick = onOpenWallpapers
             )
 
             SettingsActionRow(
