@@ -622,6 +622,59 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "list_plugins",
+                    "List all installed Claude-style plugins and video editing skill packs with enabled/disabled state, triggers, and runnable actions."
+                )
+            )
+
+            add(
+                decl(
+                    "toggle_plugin",
+                    "Turn an installed plugin ON or OFF.",
+                    props = mapOf(
+                        "id" to prop("string", "Plugin id or name, e.g. reel-video-editor"),
+                        "enabled" to prop("boolean", "True to enable, false to disable")
+                    ),
+                    required = listOf("id", "enabled")
+                )
+            )
+
+            add(
+                decl(
+                    "get_plugin_instructions",
+                    "Load the full SKILL.md rules, actions, and script path for a specific plugin BEFORE executing it.",
+                    props = mapOf(
+                        "name" to prop("string", "Plugin id or name (e.g. reel-video-editor, auto-subtitle-maker, thumbnail-poster-maker)")
+                    ),
+                    required = listOf("name")
+                )
+            )
+
+            add(
+                decl(
+                    "run_plugin_script",
+                    "Run an enabled plugin's script inside Termux (for example FFmpeg video edit, subtitle generation, thumbnail creation, or media tool setup).",
+                    props = mapOf(
+                        "plugin_id" to prop("string", "Plugin id (e.g. reel-video-editor)"),
+                        "args" to prop("string", "Command-line arguments passed to the plugin script (e.g. \"reels /sdcard/DCIM/in.mp4 /sdcard/Movies/H4X_Edits/out.mp4\")")
+                    ),
+                    required = listOf("plugin_id")
+                )
+            )
+
+            add(
+                decl(
+                    "install_plugin_from_github",
+                    "Download and install a Claude-style plugin/skill pack directly from a GitHub repository URL or owner/repo.",
+                    props = mapOf(
+                        "url" to prop("string", "GitHub repo URL or owner/repo")
+                    ),
+                    required = listOf("url")
+                )
+            )
+
+            add(
+                decl(
                     "task_done",
                     "Mark the multi-step phone task complete and reset the step budget.",
                     props = mapOf("summary" to prop("string", "Short plain-English summary")),

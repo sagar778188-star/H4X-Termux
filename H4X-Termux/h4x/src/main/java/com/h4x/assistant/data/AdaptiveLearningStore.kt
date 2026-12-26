@@ -544,8 +544,8 @@ $transcript
             return ""
         }
         return buildString {
-            appendLine("SELF-LEARNED OWNER BRAIN FOR $userName (Brain LVL ${stats.level} · ${stats.xp} XP · ${s.reflectionPasses} reflections):")
-            appendLine("- Mirror $userName's natural style: language=${stats.languageStyle}, reply_length=${stats.replyLengthPref}, active_time=${stats.peakTimeLabel}.")
+            appendLine("SELF-LEARNED OWNER BRAIN FOR $userName (Brain LVL ${stats.level} · ${stats.xp} XP · ${s.reflectionPasses} reflections — ALWAYS KEEP your hilarious meme mood, witty banter & comic timing active; layer these details on TOP!):")
+            appendLine("- Owner context: language=${stats.languageStyle}, active_time=${stats.peakTimeLabel}.")
             if (stats.topSlang.isNotEmpty()) {
                 appendLine("- Owner's common words/vibe (mirror lightly, never spam): ${stats.topSlang.joinToString(", ")}.")
             }

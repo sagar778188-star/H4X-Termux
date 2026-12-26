@@ -1,0 +1,22 @@
+{
+  "id": "reel-video-editor",
+  "name": "Reel Video Editor",
+  "version": "1.0.0",
+  "category": "VIDEO",
+  "description": "Termux FFmpeg video editor: trim, 9:16 Reels with blur bg, speed ramp, music mix, color filters, text watermark, subtitle burn, thumbnail & compress.",
+  "triggers": ["video edit", "reel", "reels", "shorts", "trim", "cut", "speed", "filter", "slowmo", "watermark", "compress", "edit video", "ffmpeg"],
+  "packages": ["ffmpeg"],
+  "entryScript": "scripts/edit_video.sh",
+  "actions": [
+    "reels <input.mp4> <output.mp4>",
+    "trim <input.mp4> <start_sec> <duration_sec> <output.mp4>",
+    "speed <input.mp4> <factor_0.5_to_2.0> <output.mp4>",
+    "filter <input.mp4> <cinematic|warm|cool|bw|cyberpunk> <output.mp4>",
+    "music <input.mp4> <audio.mp3> <output.mp4> [vol_0.25]",
+    "text <input.mp4> \"Your Text\" <output.mp4>",
+    "subtitles <input.mp4> <subs.srt> <output.mp4>",
+    "thumbnail <input.mp4> <at_sec> <thumb.jpg>",
+    "audio <input.mp4> <out.mp3>",
+    "compress <input.mp4> <output.mp4>"
+  ]
+}

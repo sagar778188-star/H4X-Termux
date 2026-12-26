@@ -83,7 +83,8 @@ class MainActivity : ComponentActivity() {
         MEMORY,
         LOCAL_MODEL,
         CALL_HANDLING,
-        WALLPAPERS
+        WALLPAPERS,
+        PLUGINS
     }
 
     private lateinit var controller: H4XController
@@ -139,7 +140,7 @@ class MainActivity : ComponentActivity() {
 
             BackHandler(enabled = route != Route.HOME) {
                 route = when (route) {
-                    Route.API_KEY, Route.NAME_ENTRY, Route.VOICE_PICKER, Route.ACCESSIBILITY_EXPLAINER, Route.TERMUX_SETUP, Route.ACCOUNTS, Route.VOICE_LOCK, Route.MEMORY, Route.LOCAL_MODEL, Route.CALL_HANDLING, Route.WALLPAPERS -> Route.SETTINGS
+                    Route.API_KEY, Route.NAME_ENTRY, Route.VOICE_PICKER, Route.ACCESSIBILITY_EXPLAINER, Route.TERMUX_SETUP, Route.ACCOUNTS, Route.VOICE_LOCK, Route.MEMORY, Route.LOCAL_MODEL, Route.CALL_HANDLING, Route.WALLPAPERS, Route.PLUGINS -> Route.SETTINGS
                     Route.NOTES -> Route.ACCOUNTS
                     Route.SETTINGS -> Route.HOME
                     Route.HOME -> Route.HOME
@@ -239,6 +240,7 @@ class MainActivity : ComponentActivity() {
                                 onOpenLocalModel = { route = Route.LOCAL_MODEL },
                                 onOpenCallHandling = { route = Route.CALL_HANDLING },
                                 onOpenWallpapers = { route = Route.WALLPAPERS },
+                                onOpenPlugins = { route = Route.PLUGINS },
                                 onPersonaModeChanged = { mode -> controller.setPersonaMode(mode) },
                                 onRequestCallPermissions = { requestCallPermissionsIfNeeded() }
                             )
@@ -311,6 +313,10 @@ class MainActivity : ComponentActivity() {
 
                             Route.WALLPAPERS -> com.h4x.assistant.ui.settings.WallpaperPickerScreen(
                                 prefs = controller.prefs,
+                                onBack = { route = Route.SETTINGS }
+                            )
+
+                            Route.PLUGINS -> com.h4x.assistant.ui.settings.PluginsScreen(
                                 onBack = { route = Route.SETTINGS }
                             )
                         }

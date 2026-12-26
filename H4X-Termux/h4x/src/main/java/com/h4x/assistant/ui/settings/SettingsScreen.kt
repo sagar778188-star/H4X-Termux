@@ -75,6 +75,7 @@ fun SettingsScreen(
     onOpenLocalModel: () -> Unit = {},
     onOpenCallHandling: () -> Unit = {},
     onOpenWallpapers: () -> Unit = {},
+    onOpenPlugins: () -> Unit = {},
     onPersonaModeChanged: (String) -> Unit = {},
     onRequestCallPermissions: () -> Unit = {}
 ) {
@@ -103,6 +104,8 @@ fun SettingsScreen(
     val brainStore = remember { com.h4x.assistant.data.AdaptiveLearningStore.get(context.applicationContext) }
     val brainState by brainStore.state.collectAsState()
     val brainStats = remember(brainState, factsCount) { brainStore.getBrainStats(factsCount) }
+    val pluginMgr = remember { com.h4x.assistant.data.PluginManager.get(context.applicationContext) }
+    val pluginList by pluginMgr.plugins.collectAsState()
     val activeWallId by keepPrefs.wallpaperIdFlow.collectAsState()
     val activeWallName = remember(activeWallId) {
         if (activeWallId == com.h4x.assistant.ui.theme.WallpaperCatalog.ID_CUSTOM_GALLERY) "Custom"
@@ -459,8 +462,17 @@ fun SettingsScreen(
             )
 
             SettingsActionRow(
+                label = "Plugins & Video Packs",
+                subtitle = "Upload ZIP/skills, FFmpeg Reel editor",
+                value = "${pluginList.count { it.enabled }} ON",
+                accent = palette.success,
+                icon = { H4XIcons.Cpu(palette.success, 16.dp) },
+                onClick = onOpenPlugins
+            )
+
+            SettingsActionRow(
                 label = "Live Wallpapers",
-                subtitle = "11 anime girl live walls + gallery",
+                subtitle = "MP4 video, 3 Blinking & 7 FX walls",
                 value = activeWallName,
                 accent = palette.accentCyan,
                 icon = { H4XIcons.Palette(palette.accentCyan, 16.dp) },

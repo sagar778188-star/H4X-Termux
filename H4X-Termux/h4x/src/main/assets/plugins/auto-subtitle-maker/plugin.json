@@ -1,0 +1,14 @@
+{
+  "id": "auto-subtitle-maker",
+  "name": "Auto Subtitle Maker",
+  "version": "1.0.0",
+  "category": "CAPTIONS",
+  "description": "Generates crisp timed .srt captions from script text (or Whisper if installed) and burns bold Reels-style subtitles onto any video.",
+  "triggers": ["subtitle", "subtitles", "captions", "caption", "srt", "transcribe", "lyrics"],
+  "packages": ["python", "ffmpeg"],
+  "entryScript": "scripts/make_srt.py",
+  "actions": [
+    "text_to_srt <text_file_or_string> <duration_sec> <out.srt>",
+    "burn <input.mp4> <subs.srt> <output.mp4>"
+  ]
+}

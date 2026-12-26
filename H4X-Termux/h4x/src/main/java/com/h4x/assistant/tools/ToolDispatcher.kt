@@ -667,6 +667,73 @@ class ToolDispatcher(
                     )
                 }
             }
+            "list_plugins" -> {
+                val list = com.h4x.assistant.data.PluginManager.get(context).plugins.value
+                val summary = list.joinToString("\n") { p ->
+                    val state = if (p.enabled) "ON" else "OFF"
+                    "- [${p.manifest.id}] ${p.manifest.name} ($state, ${p.manifest.category}): ${p.manifest.description}"
+                }.ifBlank { "No plugins installed." }
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("count", list.size)
+                    addProperty("plugins", summary)
+                }
+            }
+            "toggle_plugin" -> {
+                val pm = com.h4x.assistant.data.PluginManager.get(context)
+                val target = pm.findPlugin(args.str("id"))
+                if (target != null) {
+                    val en = args.bool("enabled", true)
+                    pm.setPluginEnabled(target.manifest.id, en)
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("plugin", target.manifest.name)
+                        addProperty("enabled", en)
+                        addProperty("message", "${target.manifest.name} is now ${if (en) "ON" else "OFF"}.")
+                    }
+                } else fail("not_found", "Plugin '${args.str("id")}' not found.")
+            }
+            "get_plugin_instructions" -> {
+                val target = com.h4x.assistant.data.PluginManager.get(context).findPlugin(args.str("name"))
+                if (target != null) {
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("id", target.manifest.id)
+                        addProperty("name", target.manifest.name)
+                        addProperty("enabled", target.enabled)
+                        addProperty("entry_script", target.manifest.entryScript)
+                        addProperty("actions", target.manifest.actions.joinToString(" | "))
+                        addProperty("skill_md", target.skillMarkdown.take(3500))
+                    }
+                } else fail("not_found", "Plugin '${args.str("name")}' not found. Call list_plugins first.")
+            }
+            "run_plugin_script" -> {
+                val pm = com.h4x.assistant.data.PluginManager.get(context)
+                val cmdRes = pm.buildTermuxCommand(args.str("plugin_id"), args.str("args"))
+                cmdRes.fold(
+                    onSuccess = { cmd ->
+                        termuxBridge.runCommand(command = cmd, background = true)
+                    },
+                    onFailure = { e ->
+                        fail("plugin_run_failed", e.message ?: "Could not run plugin script.")
+                    }
+                )
+            }
+            "install_plugin_from_github" -> {
+                val res = com.h4x.assistant.data.PluginManager.get(context).installFromGitHub(args.str("url"))
+                res.fold(
+                    onSuccess = { ids ->
+                        JsonObject().apply {
+                            addProperty("ok", true)
+                            addProperty("installed", ids.joinToString(", "))
+                            addProperty("message", "Installed plugin(s): ${ids.joinToString(", ")}.")
+                        }
+                    },
+                    onFailure = { e ->
+                        fail("plugin_install_failed", e.message ?: "Could not install plugin from GitHub.")
+                    }
+                )
+            }
             else -> fail("unknown_tool", "Unknown tool: $name")
         }
     }
@@ -836,6 +903,7 @@ class ToolDispatcher(
             "remember_fact", "recall_memory", "forget_fact",
             "teach_sara", "record_preference_feedback", "get_learning_profile",
             "create_custom_skill", "quick_habit_macros", "set_wallpaper",
+            "list_plugins", "toggle_plugin", "get_plugin_instructions", "run_plugin_script", "install_plugin_from_github",
             "termux_run_command", "termux_type",
             "set_voice", "set_talk_mode",
             "open_camera", "switch_camera", "record_camera_video", "close_camera",
@@ -859,6 +927,7 @@ class ToolDispatcher(
             "remember_fact", "forget_fact", "recall_memory",
             "teach_sara", "record_preference_feedback", "get_learning_profile",
             "create_custom_skill", "quick_habit_macros",
+            "toggle_plugin", "run_plugin_script", "install_plugin_from_github",
             "open_camera", "switch_camera", "record_camera_video", "close_camera", "ask_local_qwen",
             "start_gaming_mode", "game_action"
         )

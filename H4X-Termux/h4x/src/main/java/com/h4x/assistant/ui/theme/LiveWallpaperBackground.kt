@@ -314,24 +314,63 @@ private fun AnimatedAnimeLiveWallpaper(
         label = "aura_shimmer"
     )
 
+    // Real natural eye-blink controller for dual-frame LIVE BLINK wallpapers
+    val blinkAlpha = remember(item.id) { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(item.id, item.blinkDrawableRes, motionEnabled) {
+        if (item.blinkDrawableRes == null || !motionEnabled) {
+            blinkAlpha.snapTo(0f)
+            return@LaunchedEffect
+        }
+        val rng = Random(item.id.hashCode() + 7)
+        while (true) {
+            // Eyes open naturally for 2.6 - 4.2 seconds
+            kotlinx.coroutines.delay(2600L + rng.nextLong(1600L))
+            // Natural quick blink: close -> brief hold -> open
+            blinkAlpha.animateTo(1f, animationSpec = tween(durationMillis = 90, easing = LinearEasing))
+            kotlinx.coroutines.delay(75L)
+            blinkAlpha.animateTo(0f, animationSpec = tween(durationMillis = 115, easing = LinearEasing))
+            // Occasional realistic double-blink (~28% chance)
+            if (rng.nextInt(100) < 28) {
+                kotlinx.coroutines.delay(130L)
+                blinkAlpha.animateTo(1f, animationSpec = tween(durationMillis = 85, easing = LinearEasing))
+                kotlinx.coroutines.delay(65L)
+                blinkAlpha.animateTo(0f, animationSpec = tween(durationMillis = 110, easing = LinearEasing))
+            }
+        }
+    }
+
+    val motionModifier = Modifier
+        .fillMaxSize()
+        .graphicsLayer {
+            if (motionEnabled) {
+                val s = 1.035f + breath * 0.06f
+                scaleX = s
+                scaleY = s
+                translationX = sin(breath * PI).toFloat() * 14f - 7f
+                translationY = (0.5f - breath) * 16f
+            }
+        }
+
     Box(modifier = Modifier.fillMaxSize()) {
+        // Base open-eye frame
         Image(
             painter = painterResource(id = item.drawableRes),
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alignment = alignment,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    if (motionEnabled) {
-                        val s = 1.035f + breath * 0.06f
-                        scaleX = s
-                        scaleY = s
-                        translationX = sin(breath * PI).toFloat() * 14f - 7f
-                        translationY = (0.5f - breath) * 16f
-                    }
-                }
+            modifier = motionModifier
         )
+        // Pixel-aligned closed-eye blink frame overlaid smoothly in sync with parallax
+        val blinkRes = item.blinkDrawableRes
+        if (blinkRes != null && motionEnabled) {
+            Image(
+                painter = painterResource(id = blinkRes),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = alignment,
+                modifier = motionModifier.alpha(blinkAlpha.value)
+            )
+        }
 
         if (motionEnabled) {
             // Subtle breathing color aura along top & bottom edges for cinematic live feel

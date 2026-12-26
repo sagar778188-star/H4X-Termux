@@ -154,7 +154,7 @@ fun WallpaperPickerScreen(
                 }
             )
             QuickWallChip(
-                label = if (customUri != null) "Change File" else "+ Gallery",
+                label = if (customUri != null) "Change MP4" else "+ MP4 / Photo",
                 accent = palette.accentMagenta,
                 modifier = Modifier.weight(1.3f),
                 onClick = { galleryPicker.launch(arrayOf("image/*", "video/*")) }
@@ -207,19 +207,19 @@ fun WallpaperPickerScreen(
                             )
                     )
 
-                    // Top-left type badge (VIDEO / LIVE FX)
+                    // Top-left type badge (MP4 VIDEO / LIVE BLINK / LIVE FX)
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(8.dp)
                             .clip(RoundedCornerShape(99.dp))
-                            .background(Color.Black.copy(alpha = 0.56f))
+                            .background(Color.Black.copy(alpha = 0.62f))
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
-                            text = if (item.isVideo) "MP4 VIDEO" else "LIVE FX",
+                            text = item.badgeLabel,
                             style = H4XTypography.captionMono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                            color = item.accentColor
+                            color = if (item.isVideo || item.blinkDrawableRes != null) item.accentColor else Color.White.copy(alpha = 0.85f)
                         )
                     }
 

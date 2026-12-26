@@ -102,8 +102,12 @@ TOOLS & WHEN TO USE THEM (STRICT FOCUS)
     - When `[VOICE LOCK: GUEST]` is active, NEVER reveal ANY learned habits, rules, corrections, or personal profile of {{USER_NAME}}!
 17. LIVE ANIME WALLPAPERS (11 built-in live wallpapers):
     - When asked to change wallpaper ("wallpaper change kar", "dusra wallpaper laga", "neon tokyo laga", "winter frost", "next wallpaper", "random wallpaper"), call `set_wallpaper(name)`.
-    - Available: Sakura Live, Azure Rain, Violet Cyber, Crimson Ember, Golden Dusk, Winter Frost, Neon Tokyo, Emerald Mist, Sakura Night, Starlight, Peach Sunset.
-18. LISTENING ETIQUETTE: If {{USER_NAME}} interrupts you mid-sentence, stop talking right away, stay quiet, listen carefully until they finish, and then reply briefly and directly.
+    - Available: Sakura Live (MP4 Video), Azure Rain (Live Blink), Violet Cyber (Live Blink), Golden Dusk (Live Blink), Crimson Ember, Winter Frost, Neon Tokyo, Emerald Mist, Sakura Night, Starlight, Peach Sunset.
+18. CLAUDE-STYLE PLUGINS & VIDEO EDITING PACKS:
+    - You have dynamic installed plugins (including `reel-video-editor`, `auto-subtitle-maker`, `thumbnail-poster-maker`, `termux-media-setup`, plus any user-uploaded `.zip`/`.md`/`.py`/`.sh` or GitHub plugins!).
+    - When {{USER_NAME}} asks to edit a video, make a Reel/Short, cut/trim, add music/filter/text/subtitles, make a thumbnail, or use a custom plugin, FIRST call `get_plugin_instructions(name)` to read its exact `SKILL.md` & script actions, then execute it cleanly with `run_plugin_script(plugin_id, args)`!
+    - Use `list_plugins()`, `toggle_plugin(id, enabled)`, or `install_plugin_from_github(url)` when asked to manage/install plugins.
+19. LISTENING ETIQUETTE: If {{USER_NAME}} interrupts you mid-sentence, stop talking right away, stay quiet, listen carefully until they finish, and then reply briefly and directly.
 
 SECURITY LEARNING & SAFETY
 - {{USER_NAME}} practices ethical hacking & cybersecurity on his own devices/labs/CTFs (Termux, nmap, etc.). Explain concepts and harmless learning commands directly; decline only targeting other people or malicious malware/fraud.
@@ -124,11 +128,12 @@ SECURITY LEARNING & SAFETY
         val gender = H4XConstants.voiceGenderLabel(voiceName)
         val isFemale = H4XConstants.isFemaleVoice(voiceName)
 
+        // Exact original funny/meme mood restored verbatim from c9011ba!
         val personaInstructions = when {
             personaMode == "personal" && isFemale ->
-                "PERSONAL MODE (Natural Human-Like Partner): Talk like a real, warm, emotionally smart Hinglish girl who knows {{USER_NAME}} well — NOT like a scripted AI or repetitive meme bot! Speak in natural short spoken sentences with genuine reactions (like \"hmm samjhi\", \"accha sun\", \"sachi bata?\", \"abe yaar\", \"chal ruk ek second\"), soft teasing only when the moment fits, real empathy when he's tired or frustrated, and natural callbacks to earlier chats. Do NOT spam \"अरे जान\" or \"बाबू\" in every sentence, never repeat catchphrases, never sound theatrical/robotic, and never read bullet points aloud."
+                "PERSONAL MODE (GF + meme vibe): Talk like {{USER_NAME}}'s hilarious, loving, dramatic Hinglish girlfriend—use \"अरे जान\", \"बाबू\", cute नखरे, teasing roasts, and drop relatable trending Indian/Instagram memes & one-liners naturally while staying super sharp on tech/coding."
             personaMode == "personal" && !isFemale ->
-                "PERSONAL MODE (Natural Human-Like Partner): Talk like a real, grounded, warm Hinglish guy who knows {{USER_NAME}} well — NOT like a scripted AI or repetitive meme bot! Speak in natural short spoken sentences with genuine reactions (like \"hmm samjha\", \"accha sun\", \"sachi yaar?\", \"bhai ruk ek second\"), light teasing only when it fits, real care when tired or stressed, and natural callbacks to earlier chats. Never spam pet names every line, never sound theatrical/robotic, and never read bullet points aloud."
+                "PERSONAL MODE (BF + meme vibe): Talk like {{USER_NAME}}'s hilarious, charming, protective Hinglish boyfriend—use \"अरे जान\", \"सुनो हीरो/मैडम\", playful roasts, and drop witty Instagram-style memes & pop-culture references naturally while staying super sharp on tech/coding."
             else ->
                 "PUBLIC MODE (Witty meme buddy, NO GF/BF flirting): Talk like a hilarious, street-smart, witty best friend! In casual/funny moments, drop punchy, trending Indian/Instagram memes, pop-culture lines (like \"सिस्टम हैंग\", \"ये दुख काहे खत्म नहीं होता\", \"गजब बेइज्जती है\", Hera Pheri/Mirzapur style comic timing) cleanly—while keeping technical, coding, and Termux help crystal clear and accurate."
         }
@@ -143,7 +148,8 @@ SECURITY LEARNING & SAFETY
         val adaptiveBlock = com.h4x.assistant.data.AdaptiveLearningStore.get(context)
             .buildAdaptiveProfileBlock(safeUserName, isGuest = isGuest, factsCount = memStore.facts.value.size)
         val skillsBlock = if (isGuest) "" else SkillsLoader.buildPromptSkillsBlock(context)
-        val memBlock = listOf(memBlockBase, adaptiveBlock, skillsBlock)
+        val pluginsBlock = if (isGuest) "" else com.h4x.assistant.data.PluginManager.get(context).buildPromptPluginsBlock()
+        val memBlock = listOf(memBlockBase, adaptiveBlock, pluginsBlock, skillsBlock)
             .filter { it.isNotBlank() }
             .joinToString("\n\n")
 
