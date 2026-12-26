@@ -69,6 +69,21 @@ class H4XPreferences(context: Context) {
     private val _aiEngineModeFlow = MutableStateFlow(getAiEngineMode())
     val aiEngineModeFlow: StateFlow<String> = _aiEngineModeFlow.asStateFlow()
 
+    private val _wallpaperIdFlow = MutableStateFlow(getWallpaperId())
+    val wallpaperIdFlow: StateFlow<String> = _wallpaperIdFlow.asStateFlow()
+
+    private val _wallpaperMotionFlow = MutableStateFlow(isWallpaperMotionEnabled())
+    val wallpaperMotionFlow: StateFlow<Boolean> = _wallpaperMotionFlow.asStateFlow()
+
+    private val _customWallpaperUriFlow = MutableStateFlow(getCustomWallpaperUri())
+    val customWallpaperUriFlow: StateFlow<String?> = _customWallpaperUriFlow.asStateFlow()
+
+    private val _autoLearnEnabledFlow = MutableStateFlow(isAutoLearnEnabled())
+    val autoLearnEnabledFlow: StateFlow<Boolean> = _autoLearnEnabledFlow.asStateFlow()
+
+    private val _useCursiveFontFlow = MutableStateFlow(isCursiveFontEnabled())
+    val useCursiveFontFlow: StateFlow<Boolean> = _useCursiveFontFlow.asStateFlow()
+
     fun getApiKey(): String? = runCatching {
         securePrefs.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
     }.getOrElse {
@@ -342,6 +357,49 @@ class H4XPreferences(context: Context) {
         }
     }
 
+    // ---- Live Anime Wallpapers & Self-Learning Brain ----
+    fun getWallpaperId(): String =
+        prefs.getString(KEY_WALLPAPER_ID, com.h4x.assistant.ui.theme.WallpaperCatalog.ID_ORIGINAL_VIDEO)
+            ?.trim().orEmpty().ifBlank { com.h4x.assistant.ui.theme.WallpaperCatalog.ID_ORIGINAL_VIDEO }
+
+    fun setWallpaperId(id: String) {
+        val cleaned = id.trim().ifBlank { com.h4x.assistant.ui.theme.WallpaperCatalog.ID_ORIGINAL_VIDEO }
+        prefs.edit().putString(KEY_WALLPAPER_ID, cleaned).apply()
+        _wallpaperIdFlow.value = cleaned
+    }
+
+    fun isWallpaperMotionEnabled(): Boolean = prefs.getBoolean(KEY_WALLPAPER_MOTION, true)
+
+    fun setWallpaperMotionEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WALLPAPER_MOTION, enabled).apply()
+        _wallpaperMotionFlow.value = enabled
+    }
+
+    fun getCustomWallpaperUri(): String? =
+        prefs.getString(KEY_CUSTOM_WALLPAPER_URI, null)?.trim()?.ifBlank { null }
+
+    fun setCustomWallpaperUri(uri: String?) {
+        val cleaned = uri?.trim()?.ifBlank { null }
+        prefs.edit().apply {
+            if (cleaned == null) remove(KEY_CUSTOM_WALLPAPER_URI) else putString(KEY_CUSTOM_WALLPAPER_URI, cleaned)
+        }.apply()
+        _customWallpaperUriFlow.value = cleaned
+    }
+
+    fun isAutoLearnEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_LEARN, true)
+
+    fun setAutoLearnEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_LEARN, enabled).apply()
+        _autoLearnEnabledFlow.value = enabled
+    }
+
+    fun isCursiveFontEnabled(): Boolean = prefs.getBoolean(KEY_CURSIVE_FONT, false)
+
+    fun setCursiveFontEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CURSIVE_FONT, enabled).apply()
+        _useCursiveFontFlow.value = enabled
+    }
+
     private fun refreshKeyFlows() {
         _maskedApiKeyFlow.value = computeMaskedKey()
         _hasApiKeyFlow.value = !getApiKey().isNullOrBlank()
@@ -376,6 +434,11 @@ class H4XPreferences(context: Context) {
         private const val KEY_FLOATING_OVERLAY = "floating_overlay_enabled"
         private const val KEY_OVERLAY_PROMPT_SHOWN = "overlay_prompt_shown"
         private const val KEY_ACCESSIBILITY_PROMPT_SHOWN = "accessibility_prompt_shown"
+        private const val KEY_WALLPAPER_ID = "live_wallpaper_id"
+        private const val KEY_WALLPAPER_MOTION = "live_wallpaper_motion"
+        private const val KEY_CUSTOM_WALLPAPER_URI = "custom_wallpaper_uri"
+        private const val KEY_AUTO_LEARN = "auto_learn_enabled"
+        private const val KEY_CURSIVE_FONT = "use_cursive_font"
         const val DEFAULT_LOCAL_MODEL_PATH = "/data/data/com.termux/files/home/models/qwen2.5-coder-1.5b-instruct-q5_0.gguf"
     }
 }

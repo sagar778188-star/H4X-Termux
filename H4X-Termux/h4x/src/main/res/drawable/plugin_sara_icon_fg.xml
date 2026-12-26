@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer neon puzzle/diamond frame -->
+    <path
+        android:pathData="M54,24 L80,39 L80,69 L54,84 L28,69 L28,39 Z"
+        android:fillColor="#220EA5E9"
+        android:strokeColor="#FF22D3EE"
+        android:strokeWidth="3.5"
+        android:strokeLineJoin="round" />
+    <!-- Top plugin tab -->
+    <path
+        android:pathData="M48,26 L48,22 C48,19 52,19 54,19 C56,19 60,19 60,22 L60,26"
+        android:fillColor="#FF22D3EE" />
+    <!-- Video play / edit triangle in center -->
+    <path
+        android:pathData="M46,42 L68,54 L46,66 Z"
+        android:fillColor="#FFE879F9"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.6"
+        android:strokeLineJoin="round" />
+    <!-- Spark dot accent -->
+    <path
+        android:pathData="M74,30 L76,34 L80,36 L76,38 L74,42 L72,38 L68,36 L72,34 Z"
+        android:fillColor="#FF22D3EE" />
+</vector>
