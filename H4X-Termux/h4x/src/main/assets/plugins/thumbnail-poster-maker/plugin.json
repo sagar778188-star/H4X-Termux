@@ -1,0 +1,14 @@
+{
+  "id": "thumbnail-poster-maker",
+  "name": "Thumbnail & Cover Maker",
+  "version": "1.0.0",
+  "category": "THUMBNAIL",
+  "description": "Creates punchy YouTube (1280x720) and Reel (1080x1920) cover thumbnails with bold title banner and color boost via FFmpeg.",
+  "triggers": ["thumbnail", "cover", "poster", "banner", "youtube thumb"],
+  "packages": ["ffmpeg"],
+  "entryScript": "scripts/make_thumb.sh",
+  "actions": [
+    "youtube <input_video_or_img> \"TITLE\" <out.jpg>",
+    "reel <input_video_or_img> \"TITLE\" <out.jpg>"
+  ]
+}

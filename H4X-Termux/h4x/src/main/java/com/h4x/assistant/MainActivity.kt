@@ -82,7 +82,9 @@ class MainActivity : ComponentActivity() {
         VOICE_LOCK,
         MEMORY,
         LOCAL_MODEL,
-        CALL_HANDLING
+        CALL_HANDLING,
+        WALLPAPERS,
+        PLUGINS
     }
 
     private lateinit var controller: H4XController
@@ -122,6 +124,9 @@ class MainActivity : ComponentActivity() {
             val floatingOverlayEnabled by controller.prefs.floatingOverlayEnabledFlow.collectAsState()
             val talkMode by controller.prefs.personaModeFlow.collectAsState()
             val isDark by controller.prefs.isDarkThemeFlow.collectAsState()
+            val wallpaperId by controller.prefs.wallpaperIdFlow.collectAsState()
+            val wallpaperMotion by controller.prefs.wallpaperMotionFlow.collectAsState()
+            val customWallpaperUri by controller.prefs.customWallpaperUriFlow.collectAsState()
             val inSession by controller.inLiveSession.collectAsState()
             val micMuted by controller.micMuted.collectAsState()
             val chatEntries by controller.chatEntries.collectAsState()
@@ -135,7 +140,7 @@ class MainActivity : ComponentActivity() {
 
             BackHandler(enabled = route != Route.HOME) {
                 route = when (route) {
-                    Route.API_KEY, Route.NAME_ENTRY, Route.VOICE_PICKER, Route.ACCESSIBILITY_EXPLAINER, Route.TERMUX_SETUP, Route.ACCOUNTS, Route.VOICE_LOCK, Route.MEMORY, Route.LOCAL_MODEL, Route.CALL_HANDLING -> Route.SETTINGS
+                    Route.API_KEY, Route.NAME_ENTRY, Route.VOICE_PICKER, Route.ACCESSIBILITY_EXPLAINER, Route.TERMUX_SETUP, Route.ACCOUNTS, Route.VOICE_LOCK, Route.MEMORY, Route.LOCAL_MODEL, Route.CALL_HANDLING, Route.WALLPAPERS, Route.PLUGINS -> Route.SETTINGS
                     Route.NOTES -> Route.ACCOUNTS
                     Route.SETTINGS -> Route.HOME
                     Route.HOME -> Route.HOME
@@ -146,7 +151,12 @@ class MainActivity : ComponentActivity() {
                 LicenseGate {
                 Box(modifier = Modifier.fillMaxSize()) {
                     val wallpaperScrimAlpha = 0f
-                    LiveWallpaperBackground(scrimAlpha = wallpaperScrimAlpha)
+                    LiveWallpaperBackground(
+                        scrimAlpha = wallpaperScrimAlpha,
+                        wallpaperId = wallpaperId,
+                        motionEnabled = wallpaperMotion,
+                        customUri = customWallpaperUri
+                    )
                     AnimatedContent(
                         targetState = route,
                         transitionSpec = {
@@ -229,6 +239,8 @@ class MainActivity : ComponentActivity() {
                                 onOpenMemory = { route = Route.MEMORY },
                                 onOpenLocalModel = { route = Route.LOCAL_MODEL },
                                 onOpenCallHandling = { route = Route.CALL_HANDLING },
+                                onOpenWallpapers = { route = Route.WALLPAPERS },
+                                onOpenPlugins = { route = Route.PLUGINS },
                                 onPersonaModeChanged = { mode -> controller.setPersonaMode(mode) },
                                 onRequestCallPermissions = { requestCallPermissionsIfNeeded() }
                             )
@@ -297,6 +309,15 @@ class MainActivity : ComponentActivity() {
                                     route = Route.HOME
                                     controller.submitUserTextOrLink(spokenPrompt)
                                 }
+                            )
+
+                            Route.WALLPAPERS -> com.h4x.assistant.ui.settings.WallpaperPickerScreen(
+                                prefs = controller.prefs,
+                                onBack = { route = Route.SETTINGS }
+                            )
+
+                            Route.PLUGINS -> com.h4x.assistant.ui.settings.PluginsScreen(
+                                onBack = { route = Route.SETTINGS }
                             )
                         }
                     }

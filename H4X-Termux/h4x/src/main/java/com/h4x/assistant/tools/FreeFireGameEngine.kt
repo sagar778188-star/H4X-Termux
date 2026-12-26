@@ -211,12 +211,18 @@ class FreeFireGameEngine(private val context: Context) {
         val learnedLessons = runCatching {
             ConversationMemoryStore.get(context).facts.value
                 .filter { it.category.equals("game_lesson", ignoreCase = true) || it.category.equals("game", ignoreCase = true) }
-                .take(8)
+                .take(16)
                 .joinToString("\n") { "- ${it.fact}" }
         }.getOrDefault("")
+        val brainLessons = runCatching {
+            com.h4x.assistant.data.AdaptiveLearningStore.get(context).getGameLessonsText(limit = 10)
+        }.getOrDefault("")
 
-        val lessonBlock = if (learnedLessons.isNotBlank()) {
-            "\nSaved lessons learned from past videos/training:\n$learnedLessons"
+        val combinedLessons = listOf(learnedLessons, brainLessons)
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
+        val lessonBlock = if (combinedLessons.isNotBlank()) {
+            "\nSaved lessons learned from past videos/training:\n$combinedLessons"
         } else {
             ""
         }
@@ -238,7 +244,7 @@ class FreeFireGameEngine(private val context: Context) {
 
     private fun runCoachLoop(service: H4XAccessibilityService, expectGamePkg: Boolean) {
         try {
-            Thread.sleep(2200L)
+            Thread.sleep(1600L)
             var waitingNoticeSent = false
             while (running.get()) {
                 val fgPkg = H4XAccessibilityService.currentForegroundPackage
@@ -252,14 +258,14 @@ class FreeFireGameEngine(private val context: Context) {
                             waitingNoticeSent = true
                             emitStatus("Waiting for Free Fire match/landscape screen…")
                         }
-                        Thread.sleep(1500L)
+                        Thread.sleep(1200L)
                         continue
                     }
 
                     // First confirmed real game frame -> send the anti-hallucination coach cue ONCE!
                     if (!coachingCueSentForGame) {
                         coachingCueSentForGame = true
-                        emitStatus("Free Fire detected — Live Coach watching ($activeStyle).")
+                        emitStatus("Free Fire detected — Live Coach v2 watching ($activeStyle).")
                         sendRealGameCue(activeStyle)
                     }
 
@@ -338,14 +344,14 @@ class FreeFireGameEngine(private val context: Context) {
 
     private fun emitStatus(msg: String) {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastStatusMs < 3500L) return
+        if (now - lastStatusMs < 3000L) return
         lastStatusMs = now
         onStatusUpdate?.invoke(msg)
     }
 
     companion object {
-        private const val COACH_FRAME_INTERVAL_MS = 3_000L
-        private const val COACH_MAX_DIM = 512
-        private const val COACH_JPEG_QUALITY = 58
+        private const val COACH_FRAME_INTERVAL_MS = 1_800L
+        private const val COACH_MAX_DIM = 720
+        private const val COACH_JPEG_QUALITY = 68
     }
 }

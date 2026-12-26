@@ -526,6 +526,214 @@ class ToolDispatcher(
                     addProperty("summary", summary)
                 }
             }
+            "teach_sara" -> {
+                val rule = com.h4x.assistant.data.AdaptiveLearningStore.get(context).teachRule(
+                    trigger = args.str("trigger"),
+                    response = args.str("response"),
+                    category = args.str("category", "custom")
+                )
+                if (rule != null) {
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("message", "Learned permanently: when '${rule.trigger}' -> '${rule.response}'.")
+                    }
+                } else {
+                    fail("invalid_arg", "Both trigger and response are required.")
+                }
+            }
+            "record_preference_feedback" -> {
+                val entry = com.h4x.assistant.data.AdaptiveLearningStore.get(context).recordFeedback(
+                    kind = args.str("kind", "correction"),
+                    note = args.str("note")
+                )
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty(
+                        "message",
+                        if (entry != null) "Saved owner ${entry.kind}: ${entry.note}" else "Recorded feedback."
+                    )
+                }
+            }
+            "get_learning_profile" -> {
+                val brain = com.h4x.assistant.data.AdaptiveLearningStore.get(context)
+                val stats = brain.getBrainStats(memoryStore.facts.value.size)
+                val st = brain.exportState()
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("brain_level", stats.level)
+                    addProperty("xp", stats.xp)
+                    addProperty("language_style", stats.languageStyle)
+                    addProperty("reply_length_pref", stats.replyLengthPref)
+                    addProperty("peak_time", stats.peakTimeLabel)
+                    addProperty("turns_learned", st.totalTurnsLearned)
+                    addProperty("taught_rules_count", st.taughtRules.size)
+                    addProperty("corrections_count", st.corrections.size)
+                    addProperty("macros_count", st.macros.size)
+                    addProperty("reflection_passes", st.reflectionPasses)
+                    addProperty("top_topics", stats.topTopics.joinToString(", ") { "${it.first}(${it.second})" })
+                    addProperty("top_tools", stats.topTools.joinToString(", ") { "${it.first}(${it.second})" })
+                    addProperty("top_slang", stats.topSlang.joinToString(", "))
+                }
+            }
+            "create_custom_skill" -> {
+                val res = com.h4x.assistant.data.SkillsLoader.saveSkill(
+                    context = context,
+                    rawName = args.str("name"),
+                    content = args.str("content")
+                )
+                res.fold(
+                    onSuccess = { f ->
+                        JsonObject().apply {
+                            addProperty("ok", true)
+                            addProperty("skill", f.nameWithoutExtension)
+                            addProperty("message", "Saved custom skill '${f.nameWithoutExtension}'. It will load automatically in future prompts.")
+                        }
+                    },
+                    onFailure = { e -> fail("skill_save_failed", e.message ?: "Could not save skill.") }
+                )
+            }
+            "quick_habit_macros" -> {
+                val brain = com.h4x.assistant.data.AdaptiveLearningStore.get(context)
+                val action = args.str("action", "list").lowercase()
+                val mName = args.str("name")
+                val mCmds = args.str("commands")
+                when (action) {
+                    "save" -> {
+                        val saved = brain.saveMacro(mName, mCmds)
+                        if (saved != null) {
+                            JsonObject().apply {
+                                addProperty("ok", true)
+                                addProperty("macro", saved.name)
+                                addProperty("message", "Saved macro '${saved.name}'.")
+                            }
+                        } else fail("invalid_arg", "Both name and commands are required to save a macro.")
+                    }
+                    "run", "get" -> {
+                        val found = brain.findAndBumpMacro(mName)
+                        if (found != null) {
+                            JsonObject().apply {
+                                addProperty("ok", true)
+                                addProperty("macro", found.name)
+                                addProperty("commands", found.commands)
+                                addProperty("runs", found.runs)
+                                addProperty("hint", "Execute the macro steps carefully using the appropriate tools.")
+                            }
+                        } else fail("not_found", "No macro matching '$mName'.")
+                    }
+                    "delete" -> {
+                        val okDel = brain.deleteMacro(mName)
+                        JsonObject().apply {
+                            addProperty("ok", okDel)
+                            addProperty("message", if (okDel) "Deleted macro '$mName'." else "Macro '$mName' not found.")
+                        }
+                    }
+                    else -> {
+                        val list = brain.exportState().macros
+                        JsonObject().apply {
+                            addProperty("ok", true)
+                            addProperty("count", list.size)
+                            addProperty("macros", list.joinToString(" | ") { "${it.name}: ${it.commands.take(80)}" })
+                        }
+                    }
+                }
+            }
+            "set_wallpaper" -> {
+                val query = args.str("name").trim()
+                val target = when {
+                    query.equals("next", true) ->
+                        com.h4x.assistant.ui.theme.WallpaperCatalog.nextAfter(prefs.getWallpaperId())
+                    query.equals("random", true) ->
+                        com.h4x.assistant.ui.theme.WallpaperCatalog.ALL
+                            .filterNot { it.id == prefs.getWallpaperId() }
+                            .randomOrNull()
+                            ?: com.h4x.assistant.ui.theme.WallpaperCatalog.ALL.first()
+                    else -> com.h4x.assistant.ui.theme.WallpaperCatalog.matchByQuery(query)
+                }
+                if (target != null) {
+                    prefs.setWallpaperId(target.id)
+                    if (args.has("motion") && !args.get("motion").isJsonNull) {
+                        prefs.setWallpaperMotionEnabled(args.bool("motion", true))
+                    }
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("wallpaper_id", target.id)
+                        addProperty("wallpaper_name", target.name)
+                        addProperty("message", "Live wallpaper switched to ${target.name} (${target.vibe}).")
+                    }
+                } else {
+                    fail(
+                        "wallpaper_not_found",
+                        "Choose one of: ${com.h4x.assistant.ui.theme.WallpaperCatalog.ALL.joinToString { it.name }}, or say 'next'/'random'."
+                    )
+                }
+            }
+            "list_plugins" -> {
+                val list = com.h4x.assistant.data.PluginManager.get(context).plugins.value
+                val summary = list.joinToString("\n") { p ->
+                    val state = if (p.enabled) "ON" else "OFF"
+                    "- [${p.manifest.id}] ${p.manifest.name} ($state, ${p.manifest.category}): ${p.manifest.description}"
+                }.ifBlank { "No plugins installed." }
+                JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("count", list.size)
+                    addProperty("plugins", summary)
+                }
+            }
+            "toggle_plugin" -> {
+                val pm = com.h4x.assistant.data.PluginManager.get(context)
+                val target = pm.findPlugin(args.str("id"))
+                if (target != null) {
+                    val en = args.bool("enabled", true)
+                    pm.setPluginEnabled(target.manifest.id, en)
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("plugin", target.manifest.name)
+                        addProperty("enabled", en)
+                        addProperty("message", "${target.manifest.name} is now ${if (en) "ON" else "OFF"}.")
+                    }
+                } else fail("not_found", "Plugin '${args.str("id")}' not found.")
+            }
+            "get_plugin_instructions" -> {
+                val target = com.h4x.assistant.data.PluginManager.get(context).findPlugin(args.str("name"))
+                if (target != null) {
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("id", target.manifest.id)
+                        addProperty("name", target.manifest.name)
+                        addProperty("enabled", target.enabled)
+                        addProperty("entry_script", target.manifest.entryScript)
+                        addProperty("actions", target.manifest.actions.joinToString(" | "))
+                        addProperty("skill_md", target.skillMarkdown.take(3500))
+                    }
+                } else fail("not_found", "Plugin '${args.str("name")}' not found. Call list_plugins first.")
+            }
+            "run_plugin_script" -> {
+                val pm = com.h4x.assistant.data.PluginManager.get(context)
+                val cmdRes = pm.buildTermuxCommand(args.str("plugin_id"), args.str("args"))
+                cmdRes.fold(
+                    onSuccess = { cmd ->
+                        termuxBridge.runCommand(command = cmd, background = true)
+                    },
+                    onFailure = { e ->
+                        fail("plugin_run_failed", e.message ?: "Could not run plugin script.")
+                    }
+                )
+            }
+            "install_plugin_from_github" -> {
+                val res = com.h4x.assistant.data.PluginManager.get(context).installFromGitHub(args.str("url"))
+                res.fold(
+                    onSuccess = { ids ->
+                        JsonObject().apply {
+                            addProperty("ok", true)
+                            addProperty("installed", ids.joinToString(", "))
+                            addProperty("message", "Installed plugin(s): ${ids.joinToString(", ")}.")
+                        }
+                    },
+                    onFailure = { e ->
+                        fail("plugin_install_failed", e.message ?: "Could not install plugin from GitHub.")
+                    }
+                )
+            }
             else -> fail("unknown_tool", "Unknown tool: $name")
         }
     }
@@ -549,6 +757,11 @@ class ToolDispatcher(
 
     private fun recordAndReturn(tool: String, result: JsonObject, detail: String = ""): JsonObject {
         val ok = result.get("ok")?.asBoolean ?: false
+        if (ok && prefs.isAutoLearnEnabled() && !guestVoiceLocked) {
+            runCatching {
+                com.h4x.assistant.data.AdaptiveLearningStore.get(context).recordToolUse(tool, true)
+            }
+        }
         val err = result.get("error")?.asString.orEmpty()
         val finalDetail = when {
             detail.isNotBlank() -> detail
@@ -683,11 +896,14 @@ class ToolDispatcher(
     }
 
     companion object {
-        private const val MAX_STEPS = 40
-        private const val TOOL_TIMEOUT_SECONDS = 48L
-        private const val MAX_AUDIT_ENTRIES = 50
+        private const val MAX_STEPS = 80
+        private const val TOOL_TIMEOUT_SECONDS = 75L
+        private const val MAX_AUDIT_ENTRIES = 120
         private val SINGLE_SHOT_TOOLS = setOf(
             "remember_fact", "recall_memory", "forget_fact",
+            "teach_sara", "record_preference_feedback", "get_learning_profile",
+            "create_custom_skill", "quick_habit_macros", "set_wallpaper",
+            "list_plugins", "toggle_plugin", "get_plugin_instructions", "run_plugin_script", "install_plugin_from_github",
             "termux_run_command", "termux_type",
             "set_voice", "set_talk_mode",
             "open_camera", "switch_camera", "record_camera_video", "close_camera",
@@ -709,6 +925,9 @@ class ToolDispatcher(
             "chat_send_message", "termux_run_command", "termux_type", "open_agent",
             "open_note_copy", "write_to_note", "save_note", "copy_agent_code",
             "remember_fact", "forget_fact", "recall_memory",
+            "teach_sara", "record_preference_feedback", "get_learning_profile",
+            "create_custom_skill", "quick_habit_macros",
+            "toggle_plugin", "run_plugin_script", "install_plugin_from_github",
             "open_camera", "switch_camera", "record_camera_video", "close_camera", "ask_local_qwen",
             "start_gaming_mode", "game_action"
         )

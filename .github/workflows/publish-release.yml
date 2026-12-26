@@ -37,5 +37,5 @@ jobs:
           gh release create "${{ inputs.tag_name }}" "$APK_FILE" \
             --repo "${{ github.repository }}" \
             --title "H4X-Termux ${{ inputs.tag_name }}" \
-            --notes "H4X-Termux ${{ inputs.tag_name }} universal debug APK (Cyberpunk / Jarvis Neon Dark UI + TradingSkill merged)." \
+            --notes "H4X-Termux ${{ inputs.tag_name }} universal debug APK: Claude-style Plugin & Skill Pack system + 4 built-in video/media plugins (Reel Video Editor, Auto Subtitle Maker, Thumbnail Maker, Termux Media Setup), real blinking eye animations (Azure Rain, Violet Cyber, Golden Dusk + original Sakura Live MP4), and restored original funny GF/BF & meme buddy personality." \
             --latest
