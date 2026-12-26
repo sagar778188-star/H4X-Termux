@@ -25,9 +25,7 @@ import kotlinx.coroutines.launch
  * 3rd standalone launcher app bundled inside the SAME single APK:
  *   1. Termux        (Linux shell)
  *   2. Sara          (Voice Command Assistant)
- *   3. Plugin Sara   (Claude-style Plugins, Skill Editor & Video Editing Studio)
- *
- * Fully controllable by Sara via voice through PluginStudioBridge!
+ *   3. Plugin Sara   (Modern AI Chatbot Studio for Video Editing, Plugins & Skills)
  */
 class PluginSaraActivity : ComponentActivity() {
 
@@ -40,6 +38,7 @@ class PluginSaraActivity : ComponentActivity() {
 
         setContent {
             val isDark by controller.prefs.isDarkThemeFlow.collectAsState()
+            val useCursive by controller.prefs.useCursiveFontFlow.collectAsState()
             val wallpaperId by controller.prefs.wallpaperIdFlow.collectAsState()
             val wallpaperMotion by controller.prefs.wallpaperMotionFlow.collectAsState()
             val customUri by controller.prefs.customWallpaperUriFlow.collectAsState()
@@ -47,10 +46,10 @@ class PluginSaraActivity : ComponentActivity() {
             val inSession by controller.inLiveSession.collectAsState()
             val chatEntries by controller.chatEntries.collectAsState()
 
-            H4XTheme(isDark = isDark) {
+            H4XTheme(isDark = isDark, useCursive = useCursive) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     LiveWallpaperBackground(
-                        scrimAlpha = 0.25f,
+                        scrimAlpha = 0.72f,
                         wallpaperId = wallpaperId,
                         motionEnabled = wallpaperMotion,
                         customUri = customUri
@@ -58,9 +57,10 @@ class PluginSaraActivity : ComponentActivity() {
                     PluginsScreen(
                         standaloneMode = true,
                         saraActive = inSession,
-                        saraStatusText = if (inSession) orbState.name.lowercase() else "tap to talk",
+                        saraStatusText = if (inSession) orbState.name.lowercase() else "Ready",
                         latestSaraCaption = chatEntries.lastOrNull()?.text?.take(90).orEmpty(),
                         onToggleSaraVoice = { controller.toggleManualSession() },
+                        onSendToSara = { prompt -> controller.submitUserTextOrLink(prompt) },
                         onOpenSaraApp = {
                             runCatching {
                                 startActivity(Intent(this@PluginSaraActivity, MainActivity::class.java).apply {
@@ -102,53 +102,72 @@ class PluginSaraActivity : ComponentActivity() {
         val pm = PluginManager.get(applicationContext)
 
         if (streamUri != null && mime.startsWith("video/")) {
-            PluginStudioBridge.setTab(PluginStudioBridge.StudioTab.EDITOR)
-            PluginStudioBridge.setStatus("Copying shared video for editing…")
+            PluginStudioBridge.setTab(PluginStudioBridge.StudioTab.CHAT)
+            PluginStudioBridge.addChatBubble(PluginStudioBridge.BubbleRole.STATUS, "Loading shared video…", "VIDEO")
             CoroutineScope(Dispatchers.IO).launch {
                 val staged = pm.stageMediaUriForTermux(streamUri)
                 staged.fold(
                     onSuccess = { path ->
                         PluginStudioBridge.setVideoPath(path)
-                        PluginStudioBridge.setStatus("Video ready: $path")
-                        PluginStudioBridge.appendLog("share", true, "Loaded video: $path")
+                        PluginStudioBridge.addChatBubble(
+                            PluginStudioBridge.BubbleRole.SARA,
+                            "Video attached! What should I do? (e.g. Make 9:16 Reel, Trim 0 15, Cyberpunk Filter, Speed 1.5, Make Thumbnail)",
+                            "VIDEO READY",
+                            outputPath = path
+                        )
                     },
                     onFailure = { e ->
-                        PluginStudioBridge.setStatus("Video load failed: ${e.message}")
-                        PluginStudioBridge.appendLog("share", false, e.message ?: "copy failed")
+                        PluginStudioBridge.addChatBubble(
+                            PluginStudioBridge.BubbleRole.STATUS,
+                            "Video load failed: ${e.message}",
+                            "ERROR",
+                            isError = true
+                        )
                     }
                 )
             }
         } else if (streamUri != null && (mime.contains("zip") || mime.startsWith("text/"))) {
-            PluginStudioBridge.setTab(PluginStudioBridge.StudioTab.PLUGINS)
-            PluginStudioBridge.setStatus("Importing shared plugin…")
+            PluginStudioBridge.setTab(PluginStudioBridge.StudioTab.CHAT)
             CoroutineScope(Dispatchers.IO).launch {
                 val res = pm.importFromUri(streamUri)
                 res.fold(
                     onSuccess = { ids ->
-                        val msg = "Installed plugin(s): ${ids.joinToString(", ")}"
-                        PluginStudioBridge.setStatus(msg)
-                        PluginStudioBridge.appendLog("import", true, msg)
+                        PluginStudioBridge.addChatBubble(
+                            PluginStudioBridge.BubbleRole.SARA,
+                            "Installed plugin(s): ${ids.joinToString(", ")}. Ready to use!",
+                            "PLUGIN"
+                        )
                     },
                     onFailure = { e ->
-                        PluginStudioBridge.setStatus("Import failed: ${e.message}")
-                        PluginStudioBridge.appendLog("import", false, e.message ?: "import failed")
+                        PluginStudioBridge.addChatBubble(
+                            PluginStudioBridge.BubbleRole.STATUS,
+                            "Import failed: ${e.message}",
+                            "ERROR",
+                            isError = true
+                        )
                     }
                 )
             }
         } else if (sharedText.contains("github.com/", true)) {
-            PluginStudioBridge.setTab(PluginStudioBridge.StudioTab.PLUGINS)
-            PluginStudioBridge.setStatus("Installing GitHub plugin…")
+            PluginStudioBridge.setTab(PluginStudioBridge.StudioTab.CHAT)
+            PluginStudioBridge.addChatBubble(PluginStudioBridge.BubbleRole.USER, sharedText, "GITHUB")
             CoroutineScope(Dispatchers.IO).launch {
                 val res = pm.installFromGitHub(sharedText)
                 res.fold(
                     onSuccess = { ids ->
-                        val msg = "Installed from GitHub: ${ids.joinToString(", ")}"
-                        PluginStudioBridge.setStatus(msg)
-                        PluginStudioBridge.appendLog("github", true, msg)
+                        PluginStudioBridge.addChatBubble(
+                            PluginStudioBridge.BubbleRole.SARA,
+                            "Installed from GitHub: ${ids.joinToString(", ")}.",
+                            "GITHUB"
+                        )
                     },
                     onFailure = { e ->
-                        PluginStudioBridge.setStatus("GitHub failed: ${e.message}")
-                        PluginStudioBridge.appendLog("github", false, e.message ?: "github failed")
+                        PluginStudioBridge.addChatBubble(
+                            PluginStudioBridge.BubbleRole.STATUS,
+                            "GitHub install failed: ${e.message}",
+                            "ERROR",
+                            isError = true
+                        )
                     }
                 )
             }

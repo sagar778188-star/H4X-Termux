@@ -495,6 +495,16 @@ fun SettingsScreen(
                 onClick = { onToggleTheme(!isDarkTheme) }
             )
 
+            val useCursive by keepPrefs.useCursiveFontFlow.collectAsState()
+            SettingsActionRow(
+                label = "Font Style",
+                subtitle = "Normal clean text or stylish Cursive",
+                value = if (useCursive) "Cursive" else "Normal",
+                accent = palette.accentCyan,
+                icon = { H4XIcons.Note(palette.accentCyan, 16.dp) },
+                onClick = { keepPrefs.setCursiveFontEnabled(!useCursive) }
+            )
+
             Spacer(modifier = Modifier.height(22.dp))
         }
     }

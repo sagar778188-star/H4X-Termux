@@ -5,29 +5,36 @@ import android.content.Intent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Real-time voice-control bridge between Sara (Voice Assistant) and the standalone
- * `Plugin Sara` 3rd launcher app. Lets Sara open any tab, select a video/plugin,
- * mirror FFmpeg edits live, and update logs in real time.
+ * Real-time voice & chat bridge between Sara (Voice Assistant) and the standalone
+ * `Plugin Sara` 3rd launcher app. Mirrors chat bubbles, active video/plugin state,
+ * tab navigation, and live FFmpeg render outputs.
  */
 object PluginStudioBridge {
 
     enum class StudioTab(val key: String, val label: String) {
+        CHAT("chat", "Chat"),
         PLUGINS("plugins", "Plugins"),
-        EDITOR("editor", "Video Editor"),
-        SKILLS("skills", "Skill Editor"),
-        LOGS("logs", "Output Log")
+        SKILLS("skills", "Skills")
     }
 
-    data class LogEntry(
-        val atMs: Long,
-        val source: String,
-        val ok: Boolean,
-        val message: String
+    enum class BubbleRole { USER, SARA, STATUS }
+
+    data class ChatBubble(
+        val id: Long,
+        val role: BubbleRole,
+        val text: String,
+        val badge: String = "",
+        val outputPath: String = "",
+        val isError: Boolean = false,
+        val atMs: Long = System.currentTimeMillis()
     )
 
-    private val _activeTab = MutableStateFlow(StudioTab.PLUGINS)
+    private val nextId = AtomicLong(1L)
+
+    private val _activeTab = MutableStateFlow(StudioTab.CHAT)
     val activeTab: StateFlow<StudioTab> = _activeTab.asStateFlow()
 
     private val _selectedPluginId = MutableStateFlow("reel-video-editor")
@@ -42,8 +49,17 @@ object PluginStudioBridge {
     private val _statusBanner = MutableStateFlow("")
     val statusBanner: StateFlow<String> = _statusBanner.asStateFlow()
 
-    private val _logs = MutableStateFlow<List<LogEntry>>(emptyList())
-    val logs: StateFlow<List<LogEntry>> = _logs.asStateFlow()
+    private val _chatMessages = MutableStateFlow<List<ChatBubble>>(
+        listOf(
+            ChatBubble(
+                id = nextId.getAndIncrement(),
+                role = BubbleRole.SARA,
+                badge = "READY",
+                text = "Welcome to Plugin Sara! Attach a video or upload a plugin (.zip / .md / GitHub), or just tell me what to edit — e.g. \"make 9:16 reel\", \"cyberpunk filter\", \"trim 5 15\", or \"make thumbnail\"."
+            )
+        )
+    )
+    val chatMessages: StateFlow<List<ChatBubble>> = _chatMessages.asStateFlow()
 
     fun setTab(tab: StudioTab) {
         _activeTab.value = tab
@@ -52,10 +68,9 @@ object PluginStudioBridge {
     fun setTabByName(raw: String) {
         val q = raw.trim().lowercase()
         _activeTab.value = when {
-            q.contains("video") || q.contains("edit") || q.contains("reel") -> StudioTab.EDITOR
+            q.contains("plugin") -> StudioTab.PLUGINS
             q.contains("skill") || q.contains("code") || q.contains("md") -> StudioTab.SKILLS
-            q.contains("log") || q.contains("out") -> StudioTab.LOGS
-            else -> StudioTab.PLUGINS
+            else -> StudioTab.CHAT
         }
     }
 
@@ -75,13 +90,44 @@ object PluginStudioBridge {
         _statusBanner.value = msg.trim()
     }
 
-    fun appendLog(source: String, ok: Boolean, message: String) {
-        val entry = LogEntry(System.currentTimeMillis(), source, ok, message.trim().take(800))
-        _logs.value = (listOf(entry) + _logs.value).take(60)
+    fun addChatBubble(
+        role: BubbleRole,
+        text: String,
+        badge: String = "",
+        outputPath: String = "",
+        isError: Boolean = false
+    ) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val bubble = ChatBubble(
+            id = nextId.getAndIncrement(),
+            role = role,
+            text = clean.take(1200),
+            badge = badge,
+            outputPath = outputPath,
+            isError = isError
+        )
+        _chatMessages.value = (_chatMessages.value + bubble).takeLast(120)
     }
 
-    fun clearLogs() {
-        _logs.value = emptyList()
+    fun appendLog(source: String, ok: Boolean, message: String) {
+        addChatBubble(
+            role = if (ok) BubbleRole.SARA else BubbleRole.STATUS,
+            text = message,
+            badge = source.uppercase().take(16),
+            isError = !ok
+        )
+    }
+
+    fun clearChat() {
+        _chatMessages.value = listOf(
+            ChatBubble(
+                id = nextId.getAndIncrement(),
+                role = BubbleRole.SARA,
+                badge = "READY",
+                text = "Chat cleared. Attach a video, upload a plugin, or tell me what to do!"
+            )
+        )
     }
 
     /** Launches the standalone `Plugin Sara` app directly (also used by Sara voice tool!). */

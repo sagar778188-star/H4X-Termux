@@ -81,6 +81,9 @@ class H4XPreferences(context: Context) {
     private val _autoLearnEnabledFlow = MutableStateFlow(isAutoLearnEnabled())
     val autoLearnEnabledFlow: StateFlow<Boolean> = _autoLearnEnabledFlow.asStateFlow()
 
+    private val _useCursiveFontFlow = MutableStateFlow(isCursiveFontEnabled())
+    val useCursiveFontFlow: StateFlow<Boolean> = _useCursiveFontFlow.asStateFlow()
+
     fun getApiKey(): String? = runCatching {
         securePrefs.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
     }.getOrElse {
@@ -390,6 +393,13 @@ class H4XPreferences(context: Context) {
         _autoLearnEnabledFlow.value = enabled
     }
 
+    fun isCursiveFontEnabled(): Boolean = prefs.getBoolean(KEY_CURSIVE_FONT, false)
+
+    fun setCursiveFontEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CURSIVE_FONT, enabled).apply()
+        _useCursiveFontFlow.value = enabled
+    }
+
     private fun refreshKeyFlows() {
         _maskedApiKeyFlow.value = computeMaskedKey()
         _hasApiKeyFlow.value = !getApiKey().isNullOrBlank()
@@ -428,6 +438,7 @@ class H4XPreferences(context: Context) {
         private const val KEY_WALLPAPER_MOTION = "live_wallpaper_motion"
         private const val KEY_CUSTOM_WALLPAPER_URI = "custom_wallpaper_uri"
         private const val KEY_AUTO_LEARN = "auto_learn_enabled"
+        private const val KEY_CURSIVE_FONT = "use_cursive_font"
         const val DEFAULT_LOCAL_MODEL_PATH = "/data/data/com.termux/files/home/models/qwen2.5-coder-1.5b-instruct-q5_0.gguf"
     }
 }

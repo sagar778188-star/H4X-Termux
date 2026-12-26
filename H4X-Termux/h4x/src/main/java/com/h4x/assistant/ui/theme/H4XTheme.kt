@@ -8,6 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -74,65 +77,133 @@ val LightH4XPalette = H4XPalette(
 
 val LocalH4XPalette = staticCompositionLocalOf { DarkH4XPalette }
 
-/** Soft shadow keeps floating cursive text crisp over bright & dark wallpaper frames with zero boxes. */
+/** Soft shadow keeps floating text crisp over bright & dark wallpaper frames with zero boxes. */
 val TextDropShadow = Shadow(
-    color = Color(0xE0000000),
-    offset = Offset(0f, 2f),
-    blurRadius = 10f
+    color = Color(0xCC000000),
+    offset = Offset(0f, 1.5f),
+    blurRadius = 8f
 )
 
 object H4XTypography {
-    val bodyLight = TextStyle(
-        fontFamily = FontFamily.Cursive,
-        fontWeight = FontWeight.Medium,
-        fontSize = 19.sp,
-        lineHeight = 25.sp,
-        letterSpacing = 0.2.sp,
-        shadow = TextDropShadow
-    )
+    /** Default is false (clean normal sans-serif). Users can toggle Cursive in Settings anytime. */
+    var useCursive by mutableStateOf(false)
 
-    val bodyMedium = TextStyle(
-        fontFamily = FontFamily.Cursive,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-        letterSpacing = 0.2.sp,
-        shadow = TextDropShadow
-    )
+    private val activeFamily: FontFamily
+        get() = if (useCursive) FontFamily.Cursive else FontFamily.Default
 
-    val titleLight = TextStyle(
-        fontFamily = FontFamily.Cursive,
-        fontWeight = FontWeight.Bold,
-        fontSize = 26.sp,
-        lineHeight = 32.sp,
-        letterSpacing = 0.4.sp,
-        shadow = TextDropShadow
-    )
+    val bodyLight: TextStyle
+        get() = if (useCursive) {
+            TextStyle(
+                fontFamily = activeFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 19.sp,
+                lineHeight = 25.sp,
+                letterSpacing = 0.2.sp,
+                shadow = TextDropShadow
+            )
+        } else {
+            TextStyle(
+                fontFamily = activeFamily,
+                fontWeight = FontWeight.Normal,
+                fontSize = 15.sp,
+                lineHeight = 21.sp,
+                letterSpacing = 0.1.sp,
+                shadow = TextDropShadow
+            )
+        }
 
-    val statusMono = TextStyle(
-        fontFamily = FontFamily.Cursive,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.3.sp,
-        shadow = TextDropShadow
-    )
+    val bodyMedium: TextStyle
+        get() = if (useCursive) {
+            TextStyle(
+                fontFamily = activeFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 20.sp,
+                lineHeight = 26.sp,
+                letterSpacing = 0.2.sp,
+                shadow = TextDropShadow
+            )
+        } else {
+            TextStyle(
+                fontFamily = activeFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.5.sp,
+                lineHeight = 21.sp,
+                letterSpacing = 0.1.sp,
+                shadow = TextDropShadow
+            )
+        }
 
-    val captionMono = TextStyle(
-        fontFamily = FontFamily.Cursive,
-        fontWeight = FontWeight.Medium,
-        fontSize = 14.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.2.sp,
-        shadow = TextDropShadow
-    )
+    val titleLight: TextStyle
+        get() = if (useCursive) {
+            TextStyle(
+                fontFamily = activeFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 26.sp,
+                lineHeight = 32.sp,
+                letterSpacing = 0.4.sp,
+                shadow = TextDropShadow
+            )
+        } else {
+            TextStyle(
+                fontFamily = activeFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 21.sp,
+                lineHeight = 27.sp,
+                letterSpacing = 0.sp,
+                shadow = TextDropShadow
+            )
+        }
+
+    val statusMono: TextStyle
+        get() = if (useCursive) {
+            TextStyle(
+                fontFamily = activeFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                lineHeight = 20.sp,
+                letterSpacing = 0.3.sp,
+                shadow = TextDropShadow
+            )
+        } else {
+            TextStyle(
+                fontFamily = activeFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.5.sp,
+                lineHeight = 18.sp,
+                letterSpacing = 0.15.sp,
+                shadow = TextDropShadow
+            )
+        }
+
+    val captionMono: TextStyle
+        get() = if (useCursive) {
+            TextStyle(
+                fontFamily = activeFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                letterSpacing = 0.2.sp,
+                shadow = TextDropShadow
+            )
+        } else {
+            TextStyle(
+                fontFamily = activeFamily,
+                fontWeight = FontWeight.Normal,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                letterSpacing = 0.15.sp,
+                shadow = TextDropShadow
+            )
+        }
 }
 
 @Composable
 fun H4XTheme(
     isDark: Boolean,
+    useCursive: Boolean = false,
     content: @Composable () -> Unit
 ) {
+    H4XTypography.useCursive = useCursive
     val palette = if (isDark) DarkH4XPalette else LightH4XPalette
     val view = LocalView.current
 

@@ -769,7 +769,7 @@ class ToolDispatcher(
                     }
                     com.h4x.assistant.data.PluginStudioBridge.setVideoPath(inPath)
                     com.h4x.assistant.data.PluginStudioBridge.setAction(action)
-                    com.h4x.assistant.data.PluginStudioBridge.setTab(com.h4x.assistant.data.PluginStudioBridge.StudioTab.EDITOR)
+                    com.h4x.assistant.data.PluginStudioBridge.setTab(com.h4x.assistant.data.PluginStudioBridge.StudioTab.CHAT)
                     val pm = com.h4x.assistant.data.PluginManager.get(context)
                     val cmdRes = pm.buildTermuxCommand(pid, scriptArgs)
                     cmdRes.fold(

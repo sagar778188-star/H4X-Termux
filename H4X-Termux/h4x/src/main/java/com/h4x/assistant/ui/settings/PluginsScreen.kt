@@ -2,6 +2,7 @@ package com.h4x.assistant.ui.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,18 +11,27 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,71 +45,85 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.h4x.assistant.data.PluginManager
 import com.h4x.assistant.data.PluginStudioBridge
+import com.h4x.assistant.data.PluginStudioBridge.BubbleRole
 import com.h4x.assistant.data.PluginStudioBridge.StudioTab
 import com.h4x.assistant.tools.TermuxBridge
+import com.h4x.assistant.ui.theme.H4XIcons
 import com.h4x.assistant.ui.theme.H4XTypography
 import com.h4x.assistant.ui.theme.LocalH4XPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private val SurfaceBg = Color(0xCC0B1020)
+private val CardBg = Color(0xE011182C)
+private val CardBorder = Color(0x33FFFFFF)
+private val InputBg = Color(0xF0151D33)
+private val UserBubbleBrush = Brush.horizontalGradient(listOf(Color(0xFF2563EB), Color(0xFF7C3AED)))
+private val AccentCyan = Color(0xFF22D3EE)
+private val AccentViolet = Color(0xFFA78BFA)
+private val AccentGreen = Color(0xFF34D399)
+private val AccentWarn = Color(0xFFFBBF24)
+private val AccentRed = Color(0xFFFB7185)
+private val TextPrimary = Color(0xFFF8FAFC)
+private val TextMuted = Color(0xFF94A3B8)
+
 /**
- * Full 4-tab `Plugin Sara` Studio (used both as the 3rd standalone launcher app
- * AND inside Sara Settings -> Plugins & Video Packs):
- *  - Plugins: Upload .zip/.md/.json/.py/.sh or GitHub pack, ON/OFF toggle, Run, Delete
- *  - Video Editor: Visual 1-tap FFmpeg Studio (9:16 Reel, Trim, Speed, Filter, Text, Music, Subtitles, Thumbnail, Audio, Compress)
- *  - Skill Editor: Edit & save SKILL.md and plugin.json live on phone
- *  - Output Log: Real-time execution logs mirrored from BOTH touch & Sara voice commands
+ * Redesigned `Plugin Sara` AI Chatbot Studio:
+ * - Clean modern Gemini/ChatGPT-style conversational interface with crisp normal typography
+ *   (and respects global Normal/Cursive setting automatically via H4XTypography).
+ * - Default tab: Chat (attach video/ZIP/skill, quick 1-tap editing actions, live voice MIC, smart routing).
+ * - Clean secondary tabs: Plugins (manage ON/OFF, upload, GitHub) & Skills (live SKILL.md/plugin.json editor).
  */
 @Composable
 fun PluginsScreen(
     standaloneMode: Boolean = false,
     saraActive: Boolean = false,
-    saraStatusText: String = "tap to talk",
+    saraStatusText: String = "Ready",
     latestSaraCaption: String = "",
     onToggleSaraVoice: () -> Unit = {},
+    onSendToSara: (String) -> Unit = {},
     onOpenSaraApp: () -> Unit = {},
     onOpenTermuxApp: () -> Unit = {},
     onBack: () -> Unit
 ) {
-    val palette = LocalH4XPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val manager = remember { PluginManager.get(context.applicationContext) }
     val termux = remember { TermuxBridge(context.applicationContext) }
+    val palette = LocalH4XPalette.current
 
     val plugins by manager.plugins.collectAsState()
     val activeTab by PluginStudioBridge.activeTab.collectAsState()
     val selectedPluginId by PluginStudioBridge.selectedPluginId.collectAsState()
     val videoPath by PluginStudioBridge.selectedVideoPath.collectAsState()
-    val selectedAction by PluginStudioBridge.selectedAction.collectAsState()
-    val bridgeStatus by PluginStudioBridge.statusBanner.collectAsState()
-    val logs by PluginStudioBridge.logs.collectAsState()
+    val messages by PluginStudioBridge.chatMessages.collectAsState()
 
+    var chatInput by remember { mutableStateOf("") }
+    var showAttachMenu by remember { mutableStateOf(false) }
+    var showGithubSheet by remember { mutableStateOf(false) }
     var githubUrl by remember { mutableStateOf("") }
-    var showGithubBox by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
 
-    // Video editor params
-    var param1 by remember { mutableStateOf("") }
-    var param2 by remember { mutableStateOf("") }
-    var customRunTarget by remember { mutableStateOf<PluginManager.InstalledPlugin?>(null) }
-    var customRunArgs by remember { mutableStateOf("") }
-
-    // Skill / Manifest live editor state
-    var editSkillMode by remember { mutableStateOf(true) } // true=SKILL.md, false=plugin.json
+    // Skill Editor state
+    var editSkillMode by remember { mutableStateOf(true) }
     var editorDraft by remember { mutableStateOf("") }
     val activeEditPlugin = remember(selectedPluginId, plugins) {
         plugins.firstOrNull { it.manifest.id == selectedPluginId } ?: plugins.firstOrNull()
@@ -114,27 +138,38 @@ fun PluginsScreen(
         }
     }
 
-    val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
 
     val pluginFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            showAttachMenu = false
             busy = true
-            PluginStudioBridge.setStatus("Importing plugin pack…")
+            PluginStudioBridge.addChatBubble(BubbleRole.STATUS, "Importing plugin/skill pack…", "IMPORT")
             scope.launch {
                 val res = withContext(Dispatchers.IO) { manager.importFromUri(uri) }
                 busy = false
                 res.fold(
                     onSuccess = { ids ->
-                        val msg = "Installed: ${ids.joinToString(", ")}"
-                        PluginStudioBridge.setStatus(msg)
-                        PluginStudioBridge.appendLog("import", true, msg)
+                        PluginStudioBridge.addChatBubble(
+                            BubbleRole.SARA,
+                            "Installed plugin(s): ${ids.joinToString(", ")}. Ready to use right here or by voice!",
+                            "PLUGIN ADDED"
+                        )
                     },
                     onFailure = { e ->
-                        val msg = "Import failed: ${e.message ?: "error"}"
-                        PluginStudioBridge.setStatus(msg)
-                        PluginStudioBridge.appendLog("import", false, msg)
+                        PluginStudioBridge.addChatBubble(
+                            BubbleRole.STATUS,
+                            "Could not import file: ${e.message ?: "error"}",
+                            "ERROR",
+                            isError = true
+                        )
                     }
                 )
             }
@@ -145,38 +180,50 @@ fun PluginsScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
+            showAttachMenu = false
             busy = true
-            PluginStudioBridge.setStatus("Copying video for Termux FFmpeg…")
+            PluginStudioBridge.addChatBubble(BubbleRole.STATUS, "Preparing selected video…", "VIDEO")
             scope.launch {
                 val res = withContext(Dispatchers.IO) { manager.stageMediaUriForTermux(uri) }
                 busy = false
                 res.fold(
                     onSuccess = { path ->
                         PluginStudioBridge.setVideoPath(path)
-                        PluginStudioBridge.setStatus("Video ready: $path")
-                        PluginStudioBridge.appendLog("video", true, "Picked video: $path")
+                        val name = File(path).name
+                        PluginStudioBridge.addChatBubble(
+                            BubbleRole.SARA,
+                            "Video ready: $name\nTell me what to do — e.g. \"make 9:16 reel\", \"trim 0 15\", \"cyberpunk filter\", \"speed 1.5\", \"thumbnail Title\", or \"compress\".",
+                            "ATTACHED",
+                            outputPath = path
+                        )
                     },
                     onFailure = { e ->
-                        PluginStudioBridge.setStatus("Video load failed: ${e.message}")
-                        PluginStudioBridge.appendLog("video", false, e.message ?: "copy failed")
+                        PluginStudioBridge.addChatBubble(
+                            BubbleRole.STATUS,
+                            "Failed to load video: ${e.message}",
+                            "ERROR",
+                            isError = true
+                        )
                     }
                 )
             }
         }
     }
 
-    fun executePlugin(pluginId: String, label: String, args: String) {
+    fun runPluginCommand(pluginId: String, badge: String, args: String, outputPath: String = "") {
         val cmdRes = manager.buildTermuxCommand(pluginId, args)
         cmdRes.onFailure { e ->
-            val msg = e.message ?: "Cannot run plugin."
-            PluginStudioBridge.setStatus(msg)
-            PluginStudioBridge.appendLog(pluginId, false, msg)
+            PluginStudioBridge.addChatBubble(
+                BubbleRole.STATUS,
+                e.message ?: "Cannot run plugin.",
+                "ERROR",
+                isError = true
+            )
             return
         }
         val cmd = cmdRes.getOrThrow()
         busy = true
-        PluginStudioBridge.setStatus("Running $label in Termux…")
-        PluginStudioBridge.appendLog(pluginId, true, "$ $label $args")
+        PluginStudioBridge.addChatBubble(BubbleRole.STATUS, "Running $badge in Termux…", "WORKING")
         scope.launch {
             val out = withContext(Dispatchers.IO) { termux.runCommand(cmd, background = true) }
             busy = false
@@ -184,336 +231,581 @@ fun PluginsScreen(
             val stdout = out.get("stdout")?.asString?.trim().orEmpty()
             val stderr = out.get("stderr")?.asString?.trim().orEmpty()
             val hint = out.get("hint")?.asString?.trim().orEmpty()
-            val msg = when {
-                ok && stdout.isNotBlank() -> stdout.takeLast(350)
-                ok -> "$label finished!"
-                stderr.isNotBlank() -> "Error: ${stderr.takeLast(300)}"
+            val text = when {
+                ok && outputPath.isNotBlank() -> "Done! Saved to:\n$outputPath"
+                ok && stdout.isNotBlank() -> stdout.takeLast(500)
+                ok -> "$badge completed successfully."
+                stderr.isNotBlank() -> stderr.takeLast(350)
                 hint.isNotBlank() -> hint
-                else -> "Failed. Check Termux & run Setup FFmpeg."
+                else -> "Command failed. Tap 'Setup FFmpeg' first if media tools aren't installed."
             }
-            PluginStudioBridge.setStatus(msg)
-            PluginStudioBridge.appendLog(pluginId, ok, msg)
+            PluginStudioBridge.addChatBubble(
+                role = if (ok) BubbleRole.SARA else BubbleRole.STATUS,
+                text = text,
+                badge = if (ok) "DONE" else "ERROR",
+                outputPath = if (ok) outputPath else "",
+                isError = !ok
+            )
         }
     }
 
-    fun runVisualVideoAction() {
+    fun handleChatSend(raw: String) {
+        val text = raw.trim()
+        if (text.isEmpty() || busy) return
+        chatInput = ""
+        showAttachMenu = false
+        PluginStudioBridge.addChatBubble(BubbleRole.USER, text)
+
+        val lower = text.lowercase()
         val src = videoPath.trim()
-        if (src.isEmpty()) {
-            PluginStudioBridge.setStatus("Pick a video first (or share one from Gallery).")
-            return
-        }
         val qSrc = "'${src.replace("'", "'\\''")}'"
         val ts = System.currentTimeMillis() / 1000
-        when (selectedAction) {
-            "reels" -> executePlugin("reel-video-editor", "Reel 9:16", "reels $qSrc /sdcard/Movies/H4X_Edits/reel_$ts.mp4")
-            "trim" -> {
-                val start = param1.trim().ifBlank { "0" }
-                val dur = param2.trim().ifBlank { "15" }
-                executePlugin("reel-video-editor", "Trim", "trim $qSrc $start $dur /sdcard/Movies/H4X_Edits/trim_$ts.mp4")
-            }
-            "speed" -> {
-                val factor = param1.trim().ifBlank { "1.5" }
-                executePlugin("reel-video-editor", "Speed ${factor}x", "speed $qSrc $factor /sdcard/Movies/H4X_Edits/speed_$ts.mp4")
-            }
-            "filter" -> {
-                val style = param1.trim().ifBlank { "cyberpunk" }.lowercase()
-                executePlugin("reel-video-editor", "Filter ($style)", "filter $qSrc $style /sdcard/Movies/H4X_Edits/${style}_$ts.mp4")
-            }
-            "text" -> {
-                val txt = param1.trim().ifBlank { "Sara Edit" }.replace("'", "'\\''")
-                executePlugin("reel-video-editor", "Text Overlay", "text $qSrc '$txt' /sdcard/Movies/H4X_Edits/text_$ts.mp4")
-            }
-            "music" -> {
-                val audio = param1.trim()
-                if (audio.isBlank()) {
-                    PluginStudioBridge.setStatus("Enter audio .mp3 path first.")
-                    return
+
+        // Smart natural-language routing right inside the Chatbot!
+        when {
+            lower.contains("github.com/") -> {
+                busy = true
+                PluginStudioBridge.addChatBubble(BubbleRole.STATUS, "Installing plugin from GitHub…", "GITHUB")
+                scope.launch {
+                    val res = withContext(Dispatchers.IO) { manager.installFromGitHub(text) }
+                    busy = false
+                    res.fold(
+                        onSuccess = { ids ->
+                            PluginStudioBridge.addChatBubble(
+                                BubbleRole.SARA,
+                                "Installed from GitHub: ${ids.joinToString(", ")}",
+                                "INSTALLED"
+                            )
+                        },
+                        onFailure = { e ->
+                            PluginStudioBridge.addChatBubble(
+                                BubbleRole.STATUS,
+                                "GitHub install failed: ${e.message}",
+                                "ERROR",
+                                isError = true
+                            )
+                        }
+                    )
                 }
-                val vol = param2.trim().ifBlank { "0.25" }
-                executePlugin("reel-video-editor", "Music Mix", "music $qSrc '${audio.replace("'", "'\\''")}' /sdcard/Movies/H4X_Edits/music_$ts.mp4 $vol")
             }
-            "subtitles" -> {
-                val srt = param1.trim()
-                if (srt.isBlank()) {
-                    PluginStudioBridge.setStatus("Enter .srt subtitle path (or make one first).")
-                    return
+
+            lower.contains("setup") && (lower.contains("ffmpeg") || lower.contains("media") || lower.contains("tool")) -> {
+                runPluginCommand("termux-media-setup", "FFmpeg Setup", "install")
+            }
+
+            lower == "plugins" || lower.contains("list plugin") -> {
+                val listText = plugins.joinToString("\n") { p ->
+                    "• ${p.manifest.name} (${if (p.enabled) "ON" else "OFF"}) — ${p.manifest.category}"
                 }
-                executePlugin("reel-video-editor", "Burn Subtitles", "subtitles $qSrc '${srt.replace("'", "'\\''")}' /sdcard/Movies/H4X_Edits/subs_$ts.mp4")
+                PluginStudioBridge.addChatBubble(BubbleRole.SARA, listText.ifBlank { "No plugins installed." }, "PLUGINS")
             }
-            "thumbnail" -> {
-                val title = param1.trim().ifBlank { "H4X" }.replace("'", "'\\''")
-                executePlugin("thumbnail-poster-maker", "Thumbnail", "reel $qSrc '$title' /sdcard/Movies/H4X_Edits/cover_$ts.jpg")
+
+            lower.contains("reel") || lower.contains("9:16") || lower.contains("short") -> {
+                if (src.isEmpty()) {
+                    PluginStudioBridge.addChatBubble(BubbleRole.SARA, "First tap + and pick a video, then I'll turn it into a 9:16 Reel!", "NEED VIDEO")
+                } else {
+                    val out = "/sdcard/Movies/H4X_Edits/reel_$ts.mp4"
+                    runPluginCommand("reel-video-editor", "9:16 Reel", "reels $qSrc $out", out)
+                }
             }
-            "audio" -> executePlugin("reel-video-editor", "Extract Audio", "audio $qSrc /sdcard/Movies/H4X_Edits/audio_$ts.mp3")
-            "compress" -> executePlugin("reel-video-editor", "Compress", "compress $qSrc /sdcard/Movies/H4X_Edits/small_$ts.mp4")
+
+            lower.contains("trim") || lower.contains("cut") -> {
+                if (src.isEmpty()) {
+                    PluginStudioBridge.addChatBubble(BubbleRole.SARA, "Tap + and pick a video first, then send like \"trim 5 15\".", "NEED VIDEO")
+                } else {
+                    val nums = Regex("""\d+(?:\.\d+)?""").findAll(lower).map { it.value }.toList()
+                    val start = nums.getOrNull(0) ?: "0"
+                    val dur = nums.getOrNull(1) ?: "15"
+                    val out = "/sdcard/Movies/H4X_Edits/trim_$ts.mp4"
+                    runPluginCommand("reel-video-editor", "Trim ${start}s+${dur}s", "trim $qSrc $start $dur $out", out)
+                }
+            }
+
+            lower.contains("speed") || lower.contains("slow") || lower.contains("fast") -> {
+                if (src.isEmpty()) {
+                    PluginStudioBridge.addChatBubble(BubbleRole.SARA, "Tap + and pick a video first, then send like \"speed 1.5\" or \"slowmo\".", "NEED VIDEO")
+                } else {
+                    val num = Regex("""\d+(?:\.\d+)?""").find(lower)?.value
+                        ?: if (lower.contains("slow")) "0.6" else "1.5"
+                    val out = "/sdcard/Movies/H4X_Edits/speed_$ts.mp4"
+                    runPluginCommand("reel-video-editor", "Speed ${num}x", "speed $qSrc $num $out", out)
+                }
+            }
+
+            lower.contains("filter") || lower.contains("cyberpunk") || lower.contains("cinematic") || lower.contains("warm") || lower.contains("cool") || lower.contains("bw") -> {
+                if (src.isEmpty()) {
+                    PluginStudioBridge.addChatBubble(BubbleRole.SARA, "Tap + and pick a video first, then choose cyberpunk, cinematic, warm, cool, or bw!", "NEED VIDEO")
+                } else {
+                    val style = listOf("cyberpunk", "cinematic", "warm", "cool", "bw").firstOrNull { lower.contains(it) } ?: "cyberpunk"
+                    val out = "/sdcard/Movies/H4X_Edits/${style}_$ts.mp4"
+                    runPluginCommand("reel-video-editor", "Filter ($style)", "filter $qSrc $style $out", out)
+                }
+            }
+
+            lower.contains("thumbnail") || lower.contains("cover") || lower.contains("poster") -> {
+                if (src.isEmpty()) {
+                    PluginStudioBridge.addChatBubble(BubbleRole.SARA, "Tap + and pick a video first, then send like \"thumbnail My Video\".", "NEED VIDEO")
+                } else {
+                    val title = text.replace(Regex("(?i)make|create|thumbnail|cover|poster"), "").trim().ifBlank { "H4X" }
+                    val safeTitle = title.replace("'", "'\\''")
+                    val out = "/sdcard/Movies/H4X_Edits/cover_$ts.jpg"
+                    runPluginCommand("thumbnail-poster-maker", "Cover Thumbnail", "reel $qSrc '$safeTitle' $out", out)
+                }
+            }
+
+            lower.contains("compress") || lower.contains("small") -> {
+                if (src.isEmpty()) {
+                    PluginStudioBridge.addChatBubble(BubbleRole.SARA, "Tap + and pick a video first to compress it.", "NEED VIDEO")
+                } else {
+                    val out = "/sdcard/Movies/H4X_Edits/small_$ts.mp4"
+                    runPluginCommand("reel-video-editor", "Compress Video", "compress $qSrc $out", out)
+                }
+            }
+
+            lower.contains("mp3") || lower.contains("extract audio") || lower.contains("audio") -> {
+                if (src.isEmpty()) {
+                    PluginStudioBridge.addChatBubble(BubbleRole.SARA, "Tap + and pick a video first to extract MP3 audio.", "NEED VIDEO")
+                } else {
+                    val out = "/sdcard/Movies/H4X_Edits/audio_$ts.mp3"
+                    runPluginCommand("reel-video-editor", "Extract MP3", "audio $qSrc $out", out)
+                }
+            }
+
+            lower.startsWith("text ") || lower.contains("watermark") -> {
+                if (src.isEmpty()) {
+                    PluginStudioBridge.addChatBubble(BubbleRole.SARA, "Tap + and pick a video first, then send like \"text My Name\".", "NEED VIDEO")
+                } else {
+                    val overlay = text.replace(Regex("(?i)^(text|watermark)\\s*"), "").trim().ifBlank { "Sara Edit" }
+                    val out = "/sdcard/Movies/H4X_Edits/text_$ts.mp4"
+                    runPluginCommand("reel-video-editor", "Text Overlay", "text $qSrc '${overlay.replace("'", "'\\''")}' $out", out)
+                }
+            }
+
+            else -> {
+                // Forward natural conversation straight to Sara AI voice/text brain!
+                onSendToSara(text)
+                PluginStudioBridge.addChatBubble(
+                    BubbleRole.SARA,
+                    "Sent to Sara! You can also use quick actions like \"make 9:16 reel\", \"trim 0 15\", \"cyberpunk filter\", \"speed 1.5\", \"thumbnail Title\", or \"setup ffmpeg\".",
+                    "SARA"
+                )
+            }
         }
     }
 
+    // Main frosted container for crisp modern contrast
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(SurfaceBg)
             .safeDrawingPadding()
-            .padding(horizontal = 18.dp, vertical = 10.dp)
+            .imePadding()
     ) {
-        if (standaloneMode) {
-            // Standalone 3rd-app header with live Sara Voice Control bar!
+        // === CLEAN TOP HEADER ===
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Plugin Sara",
-                        style = H4XTypography.titleLight.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
-                        color = palette.accentCyan
-                    )
-                    Text(
-                        text = "${plugins.count { it.enabled }} active · Video Studio & Skill Hub",
-                        style = H4XTypography.captionMono,
-                        color = palette.secondary
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PluginChip("Sara", palette.accentViolet, onClick = onOpenSaraApp)
-                    PluginChip("Termux", palette.success, onClick = onOpenTermuxApp)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            // Voice Control Pill right inside Plugin Sara!
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.Black.copy(alpha = 0.50f))
-                    .border(
-                        1.2.dp,
-                        if (saraActive) palette.accentCyan else palette.accentViolet.copy(alpha = 0.45f),
-                        RoundedCornerShape(14.dp)
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onToggleSaraVoice
-                    )
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
             ) {
                 Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(10.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
-                        .background(if (saraActive) palette.accentCyan else palette.accentViolet)
-                )
-                Column(modifier = Modifier.weight(1f)) {
+                        .background(UserBubbleBrush)
+                ) {
                     Text(
-                        text = if (saraActive) "Sara Voice ON · $saraStatusText" else "Tap to talk to Sara (control by voice)",
-                        style = H4XTypography.captionMono.copy(fontWeight = FontWeight.Bold),
-                        color = if (saraActive) palette.accentCyan else palette.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = "P",
+                        style = H4XTypography.bodyMedium.copy(
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            shadow = null
+                        )
                     )
-                    if (latestSaraCaption.isNotBlank()) {
+                }
+                Column {
+                    Text(
+                        text = "Plugin Sara",
+                        style = H4XTypography.titleLight.copy(fontSize = 18.sp, shadow = null),
+                        color = TextPrimary,
+                        maxLines = 1
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (saraActive) AccentCyan else AccentGreen)
+                        )
                         Text(
-                            text = latestSaraCaption,
-                            style = H4XTypography.captionMono.copy(fontSize = 10.sp),
-                            color = palette.secondary,
+                            text = if (saraActive) "Listening · $saraStatusText" else "${plugins.count { it.enabled }} plugins ready",
+                            style = H4XTypography.captionMono.copy(fontSize = 11.sp, shadow = null),
+                            color = TextMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                Text(
-                    text = if (saraActive) "STOP" else "MIC",
-                    style = H4XTypography.captionMono.copy(fontWeight = FontWeight.Bold),
-                    color = if (saraActive) palette.warning else palette.accentCyan
-                )
             }
-            Spacer(modifier = Modifier.height(10.dp))
-        } else {
-            SettingsTopBar(title = "Plugin Sara Studio", backLabel = "Done", onBack = onBack)
+
+            if (standaloneMode) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HeaderIconBtn("Sara", AccentViolet, onOpenSaraApp)
+                    HeaderIconBtn("Termux", AccentGreen, onOpenTermuxApp)
+                }
+            } else {
+                HeaderIconBtn("Done", AccentCyan, onBack)
+            }
         }
 
-        // Studio 4-tab bar
+        // === MODERN SEGMENTED TAB BAR (Chat | Plugins | Skills) ===
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 16.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF0E1526))
+                .border(1.dp, CardBorder, RoundedCornerShape(14.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             StudioTab.entries.forEach { tab ->
                 val selected = activeTab == tab
-                val label = when (tab) {
-                    StudioTab.LOGS -> "Logs (${logs.size})"
-                    else -> tab.label
-                }
-                Text(
-                    text = label,
-                    style = H4XTypography.captionMono.copy(
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                    ),
-                    color = if (selected) palette.accentCyan else palette.primary.copy(alpha = 0.72f),
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .weight(1f)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            if (selected) palette.accentCyan.copy(alpha = 0.18f)
-                            else Color.Black.copy(alpha = 0.34f)
-                        )
-                        .border(
-                            1.dp,
-                            if (selected) palette.accentCyan else Color.White.copy(alpha = 0.16f),
-                            RoundedCornerShape(10.dp)
-                        )
+                        .background(if (selected) Color(0xFF1F2B4D) else Color.Transparent)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         ) { PluginStudioBridge.setTab(tab) }
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                )
+                        .padding(vertical = 8.dp)
+                ) {
+                    Text(
+                        text = if (tab == StudioTab.PLUGINS) "Plugins (${plugins.size})" else tab.label,
+                        style = H4XTypography.statusMono.copy(
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            shadow = null
+                        ),
+                        color = if (selected) TextPrimary else TextMuted,
+                        maxLines = 1
+                    )
+                }
             }
         }
 
-        if (bridgeStatus.isNotBlank()) {
-            Spacer(modifier = Modifier.height(7.dp))
-            Text(
-                text = bridgeStatus,
-                style = H4XTypography.captionMono,
-                color = palette.accentCyan,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
+        Spacer(modifier = Modifier.height(8.dp))
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            when (activeTab) {
-                // ===== TAB 1: PLUGINS =====
-                StudioTab.PLUGINS -> {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        PluginChip("+ Upload ZIP / File", palette.accentCyan) {
-                            pluginFilePicker.launch(arrayOf("*/*"))
-                        }
-                        PluginChip("+ GitHub", palette.accentViolet) {
-                            showGithubBox = !showGithubBox
-                        }
-                        PluginChip("Setup FFmpeg", palette.success) {
-                            executePlugin("termux-media-setup", "Setup FFmpeg", "install")
-                        }
-                        PluginChip("Defaults", palette.accentMagenta) {
-                            manager.ensureBundledPluginsInstalled(forceOverwrite = true)
-                            PluginStudioBridge.setStatus("Restored 4 built-in video & media plugins.")
-                        }
-                    }
-
-                    if (showGithubBox) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            StudioField(
-                                value = githubUrl,
-                                placeholder = "owner/repo or https://github.com/...",
-                                onValueChange = { githubUrl = it },
-                                modifier = Modifier.weight(1f)
-                            )
-                            PluginChip(if (busy) "..." else "Install", palette.accentViolet) {
-                                if (githubUrl.isNotBlank() && !busy) {
-                                    busy = true
-                                    val t = githubUrl.trim()
-                                    PluginStudioBridge.setStatus("Downloading plugin from GitHub…")
-                                    scope.launch {
-                                        val res = withContext(Dispatchers.IO) { manager.installFromGitHub(t) }
-                                        busy = false
-                                        res.fold(
-                                            onSuccess = { ids ->
-                                                githubUrl = ""
-                                                showGithubBox = false
-                                                val msg = "Installed from GitHub: ${ids.joinToString(", ")}"
-                                                PluginStudioBridge.setStatus(msg)
-                                                PluginStudioBridge.appendLog("github", true, msg)
-                                            },
-                                            onFailure = { e ->
-                                                val msg = "GitHub failed: ${e.message}"
-                                                PluginStudioBridge.setStatus(msg)
-                                                PluginStudioBridge.appendLog("github", false, msg)
-                                            }
-                                        )
+        // === TAB CONTENT ===
+        when (activeTab) {
+            // ---------- CHATBOT TAB ----------
+            StudioTab.CHAT -> {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    // Quick starter action grid when chat is fresh
+                    if (messages.size <= 2) {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(CardBg)
+                                    .border(1.dp, CardBorder, RoundedCornerShape(18.dp))
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Quick Video & Plugin Actions",
+                                    style = H4XTypography.statusMono.copy(
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        shadow = null
+                                    ),
+                                    color = AccentCyan
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    QuickStarterCard("9:16 Reel", "Vertical + blur bg", AccentCyan, Modifier.weight(1f)) {
+                                        handleChatSend("make 9:16 reel")
+                                    }
+                                    QuickStarterCard("Cyberpunk", "Neon color grade", AccentViolet, Modifier.weight(1f)) {
+                                        handleChatSend("cyberpunk filter")
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    QuickStarterCard("Thumbnail", "Cover with title", AccentRed, Modifier.weight(1f)) {
+                                        handleChatSend("make thumbnail H4X")
+                                    }
+                                    QuickStarterCard("Setup FFmpeg", "Install media tools", AccentGreen, Modifier.weight(1f)) {
+                                        handleChatSend("setup ffmpeg")
                                     }
                                 }
                             }
                         }
                     }
 
-                    val pending = customRunTarget
-                    if (pending != null) {
-                        Column(
+                    items(messages, key = { it.id }) { bubble ->
+                        ChatBubbleRow(bubble)
+                    }
+                }
+
+                // Live Sara voice caption bar when speaking
+                if (saraActive && latestSaraCaption.isNotBlank()) {
+                    Text(
+                        text = "Sara: $latestSaraCaption",
+                        style = H4XTypography.captionMono.copy(shadow = null),
+                        color = AccentCyan,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF0E1B2E))
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
+                }
+
+                // Attached video pill above composer
+                if (videoPath.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF172540))
+                            .border(1.dp, AccentCyan.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Video: ${File(videoPath).name}",
+                            style = H4XTypography.captionMono.copy(fontSize = 12.sp, shadow = null),
+                            color = AccentCyan,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Remove",
+                            style = H4XTypography.captionMono.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold, shadow = null),
+                            color = AccentRed,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.Black.copy(alpha = 0.65f))
-                                .border(1.5.dp, palette.accentCyan, RoundedCornerShape(14.dp))
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .clickable { PluginStudioBridge.setVideoPath("") }
+                                .padding(start = 10.dp)
+                        )
+                    }
+                }
+
+                // Attach popup drawer above composer
+                AnimatedVisibility(visible = showAttachMenu) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AttachOptionBtn("Pick Video", AccentCyan, Modifier.weight(1f)) {
+                            videoPicker.launch(arrayOf("video/*"))
+                        }
+                        AttachOptionBtn("Plugin ZIP/MD", AccentViolet, Modifier.weight(1f)) {
+                            pluginFilePicker.launch(arrayOf("*/*"))
+                        }
+                        AttachOptionBtn("GitHub URL", AccentGreen, Modifier.weight(1f)) {
+                            showAttachMenu = false
+                            showGithubSheet = !showGithubSheet
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = showGithubSheet) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(InputBg)
+                                .border(1.dp, AccentViolet.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            if (githubUrl.isEmpty()) {
+                                Text("owner/repo or github link", style = H4XTypography.captionMono.copy(shadow = null), color = TextMuted)
+                            }
+                            BasicTextField(
+                                value = githubUrl,
+                                onValueChange = { githubUrl = it },
+                                textStyle = H4XTypography.statusMono.copy(color = TextPrimary, shadow = null),
+                                cursorBrush = SolidColor(AccentCyan),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(AccentViolet)
+                                .clickable {
+                                    val u = githubUrl.trim()
+                                    if (u.isNotBlank()) {
+                                        githubUrl = ""
+                                        showGithubSheet = false
+                                        handleChatSend(if (u.contains("github.com")) u else "https://github.com/$u")
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text("Add", style = H4XTypography.statusMono.copy(color = Color.White, fontWeight = FontWeight.Bold, shadow = null))
+                        }
+                    }
+                }
+
+                // === MODERN BOTTOM CHAT COMPOSER ===
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // + Attach button
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(InputBg)
+                            .border(1.dp, CardBorder, CircleShape)
+                            .clickable { showAttachMenu = !showAttachMenu }
+                    ) {
+                        Text(
+                            text = if (showAttachMenu) "×" else "+",
+                            style = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold, color = AccentCyan)
+                        )
+                    }
+
+                    // Input box
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(InputBg)
+                            .border(1.dp, CardBorder, RoundedCornerShape(24.dp))
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        if (chatInput.isEmpty()) {
+                            Text(
+                                text = "Ask Plugin Sara to edit video...",
+                                style = H4XTypography.bodyLight.copy(fontSize = 14.sp, shadow = null),
+                                color = TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = chatInput,
+                            onValueChange = { chatInput = it },
+                            textStyle = H4XTypography.bodyLight.copy(fontSize = 14.5.sp, color = TextPrimary, shadow = null),
+                            cursorBrush = SolidColor(AccentCyan),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { handleChatSend(chatInput) }),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    // Mic or Send button
+                    if (chatInput.isBlank()) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(if (saraActive) AccentRed else Color(0xFF1D4ED8))
+                                .clickable { onToggleSaraVoice() }
+                        ) {
+                            H4XIcons.Mic(color = Color.White, size = 18.dp)
+                        }
+                    } else {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(UserBubbleBrush)
+                                .clickable { handleChatSend(chatInput) }
                         ) {
                             Text(
-                                "Confirm Run: ${pending.manifest.name}",
-                                style = H4XTypography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                color = palette.accentCyan
+                                text = "↑",
+                                style = TextStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
                             )
-                            StudioField(
-                                value = customRunArgs,
-                                placeholder = "Script args (e.g. check or reels /sdcard/in.mp4)",
-                                onValueChange = { customRunArgs = it }
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                PluginChip("Confirm & Run", palette.success) {
-                                    val id = pending.manifest.id
-                                    val nm = pending.manifest.name
-                                    val a = customRunArgs
-                                    customRunTarget = null
-                                    customRunArgs = ""
-                                    executePlugin(id, nm, a)
-                                }
-                                PluginChip("Cancel", palette.warning) {
-                                    customRunTarget = null
-                                    customRunArgs = ""
-                                }
-                            }
+                        }
+                    }
+                }
+            }
+
+            // ---------- PLUGINS MANAGER TAB ----------
+            StudioTab.PLUGINS -> {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AttachOptionBtn("+ Upload ZIP/File", AccentCyan) { pluginFilePicker.launch(arrayOf("*/*")) }
+                        AttachOptionBtn("Setup FFmpeg", AccentGreen) {
+                            PluginStudioBridge.setTab(StudioTab.CHAT)
+                            runPluginCommand("termux-media-setup", "FFmpeg Setup", "install")
+                        }
+                        AttachOptionBtn("Restore 4 Defaults", AccentViolet) {
+                            manager.ensureBundledPluginsInstalled(forceOverwrite = true)
+                            PluginStudioBridge.addChatBubble(BubbleRole.SARA, "Restored all 4 built-in plugins.", "DEFAULTS")
                         }
                     }
 
                     plugins.forEach { plugin ->
-                        val badgeColor = when (plugin.manifest.category.uppercase()) {
-                            "VIDEO" -> palette.accentCyan
-                            "CAPTIONS" -> palette.accentViolet
-                            "THUMBNAIL" -> palette.accentMagenta
-                            "SETUP" -> palette.success
-                            else -> palette.warning
+                        val catColor = when (plugin.manifest.category.uppercase()) {
+                            "VIDEO" -> AccentCyan
+                            "CAPTIONS" -> AccentViolet
+                            "THUMBNAIL" -> AccentRed
+                            "SETUP" -> AccentGreen
+                            else -> AccentWarn
                         }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(Color.Black.copy(alpha = 0.44f))
-                                .border(
-                                    1.dp,
-                                    if (plugin.enabled) badgeColor.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.14f),
-                                    RoundedCornerShape(14.dp)
-                                )
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(CardBg)
+                                .border(1.dp, if (plugin.enabled) catColor.copy(alpha = 0.45f) else CardBorder, RoundedCornerShape(16.dp))
                                 .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -521,332 +813,306 @@ fun PluginsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(plugin.manifest.category.uppercase(), style = H4XTypography.captionMono.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold), color = badgeColor)
-                                        Text(if (plugin.bundled) "BUILT-IN" else "IMPORTED", style = H4XTypography.captionMono.copy(fontSize = 9.sp), color = palette.secondary)
-                                    }
-                                    Text(plugin.manifest.name, style = H4XTypography.bodyMedium.copy(fontWeight = FontWeight.Bold), color = palette.primary)
+                                    Text(
+                                        text = "${plugin.manifest.category} · ${if (plugin.bundled) "Built-in" else "Imported"}",
+                                        style = H4XTypography.captionMono.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Bold, shadow = null),
+                                        color = catColor
+                                    )
+                                    Text(
+                                        text = plugin.manifest.name,
+                                        style = H4XTypography.bodyMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold, shadow = null),
+                                        color = TextPrimary
+                                    )
                                 }
                                 MonochromeSwitch(
                                     checked = plugin.enabled,
                                     onCheckedChange = { manager.setPluginEnabled(plugin.manifest.id, it) }
                                 )
                             }
-                            Text(plugin.manifest.description, style = H4XTypography.bodyLight, color = palette.primary.copy(alpha = 0.88f))
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (plugin.manifest.category.equals("VIDEO", true)) {
-                                    PluginChip("Open Studio", palette.accentCyan) {
-                                        PluginStudioBridge.setTab(StudioTab.EDITOR)
-                                    }
+                            Text(
+                                text = plugin.manifest.description,
+                                style = H4XTypography.bodyLight.copy(fontSize = 13.5.sp, shadow = null),
+                                color = TextMuted
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AttachOptionBtn("Use in Chat", AccentCyan) {
+                                    PluginStudioBridge.selectPlugin(plugin.manifest.id)
+                                    PluginStudioBridge.setTab(StudioTab.CHAT)
                                 }
-                                if (plugin.scriptFiles.isNotEmpty() || plugin.manifest.entryScript.isNotBlank()) {
-                                    PluginChip("Run", palette.success) {
-                                        customRunTarget = plugin
-                                        customRunArgs = plugin.manifest.actions.firstOrNull()?.substringBefore(" <").orEmpty()
-                                    }
-                                }
-                                PluginChip("Edit SKILL", badgeColor) {
+                                AttachOptionBtn("Edit SKILL", catColor) {
                                     PluginStudioBridge.selectPlugin(plugin.manifest.id)
                                     editSkillMode = true
                                     PluginStudioBridge.setTab(StudioTab.SKILLS)
                                 }
                                 if (!plugin.bundled) {
-                                    PluginChip("Delete", palette.warning) {
+                                    AttachOptionBtn("Delete", AccentRed) {
                                         manager.deletePlugin(plugin.manifest.id)
-                                        PluginStudioBridge.setStatus("Deleted ${plugin.manifest.name}.")
                                     }
                                 }
                             }
                         }
                     }
+                    Spacer(modifier = Modifier.height(16.dp))
                 }
+            }
 
-                // ===== TAB 2: VISUAL VIDEO EDITOR =====
-                StudioTab.EDITOR -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.Black.copy(alpha = 0.45f))
-                            .border(1.dp, palette.accentCyan.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text("1. Input Video", style = H4XTypography.statusMono.copy(fontWeight = FontWeight.Bold), color = palette.accentCyan)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            StudioField(
-                                value = videoPath,
-                                placeholder = "/sdcard/DCIM/Camera/video.mp4",
-                                onValueChange = { PluginStudioBridge.setVideoPath(it) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            PluginChip("Pick Video", palette.accentCyan) {
-                                videoPicker.launch(arrayOf("video/*"))
-                            }
-                        }
-                        Text(
-                            "Or Share any video from Gallery directly into 'Plugin Sara'!",
-                            style = H4XTypography.captionMono.copy(fontSize = 10.sp),
-                            color = palette.secondary
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color.Black.copy(alpha = 0.45f))
-                            .border(1.dp, palette.accentViolet.copy(alpha = 0.42f), RoundedCornerShape(14.dp))
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text("2. Choose Edit Action (FFmpeg Plugin)", style = H4XTypography.statusMono.copy(fontWeight = FontWeight.Bold), color = palette.accentViolet)
-                        val actions = listOf(
-                            "reels" to "9:16 Reel",
-                            "trim" to "Trim",
-                            "speed" to "Speed",
-                            "filter" to "Filter",
-                            "text" to "Text Overlay",
-                            "music" to "Add Music",
-                            "subtitles" to "Subtitles",
-                            "thumbnail" to "Cover Thumb",
-                            "audio" to "Extract MP3",
-                            "compress" to "Compress"
-                        )
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            actions.forEach { (key, label) ->
-                                val active = selectedAction == key
-                                PluginChip(label, if (active) palette.accentCyan else palette.secondary) {
-                                    PluginStudioBridge.setAction(key)
-                                    param1 = when (key) {
-                                        "trim" -> "0"
-                                        "speed" -> "1.5"
-                                        "filter" -> "cyberpunk"
-                                        "text" -> "Sara Edit"
-                                        "thumbnail" -> "H4X"
-                                        else -> ""
-                                    }
-                                    param2 = when (key) {
-                                        "trim" -> "15"
-                                        "music" -> "0.25"
-                                        else -> ""
-                                    }
-                                }
-                            }
-                        }
-
-                        when (selectedAction) {
-                            "trim" -> {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    StudioField(param1, "Start sec (0)", { param1 = it }, Modifier.weight(1f))
-                                    StudioField(param2, "Duration sec (15)", { param2 = it }, Modifier.weight(1f))
-                                }
-                            }
-                            "speed" -> StudioField(param1, "Factor (0.5 slow, 1.5 fast, 2.0 hyper)", { param1 = it })
-                            "filter" -> {
-                                StudioField(param1, "cinematic | warm | cool | bw | cyberpunk", { param1 = it })
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    listOf("cinematic", "warm", "cool", "bw", "cyberpunk").forEach { st ->
-                                        PluginChip(st, palette.accentMagenta) { param1 = st }
-                                    }
-                                }
-                            }
-                            "text" -> StudioField(param1, "Overlay / watermark text", { param1 = it })
-                            "music" -> {
-                                StudioField(param1, "Audio path (/sdcard/Download/bg.mp3)", { param1 = it })
-                                StudioField(param2, "Music volume (0.25)", { param2 = it })
-                            }
-                            "subtitles" -> StudioField(param1, "Subtitle .srt path", { param1 = it })
-                            "thumbnail" -> StudioField(param1, "Cover title text", { param1 = it })
-                            else -> Unit
-                        }
-
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            PluginChip(if (busy) "Rendering…" else "▶ Render Video", palette.success) {
-                                if (!busy) runVisualVideoAction()
-                            }
-                            PluginChip("Setup FFmpeg", palette.accentCyan) {
-                                executePlugin("termux-media-setup", "Setup FFmpeg", "install")
-                            }
-                        }
-                        Text(
-                            "Output saves directly to /sdcard/Movies/H4X_Edits/ (shows in Phone Gallery).",
-                            style = H4XTypography.captionMono.copy(fontSize = 10.sp),
-                            color = palette.secondary
-                        )
-                    }
-                }
-
-                // ===== TAB 3: LIVE SKILL.MD / PLUGIN.JSON EDITOR =====
-                StudioTab.SKILLS -> {
-                    Text("Select plugin to edit live:", style = H4XTypography.captionMono, color = palette.secondary)
+            // ---------- LIVE SKILL.MD / PLUGIN.JSON EDITOR TAB ----------
+            StudioTab.SKILLS -> {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         plugins.forEach { p ->
-                            val active = p.manifest.id == activeEditPlugin?.manifest?.id
-                            PluginChip(p.manifest.name, if (active) palette.accentCyan else palette.secondary) {
-                                PluginStudioBridge.selectPlugin(p.manifest.id)
+                            val sel = p.manifest.id == activeEditPlugin?.manifest?.id
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (sel) Color(0xFF1F2B4D) else CardBg)
+                                    .border(1.dp, if (sel) AccentCyan else CardBorder, RoundedCornerShape(10.dp))
+                                    .clickable { PluginStudioBridge.selectPlugin(p.manifest.id) }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            ) {
+                                Text(
+                                    text = p.manifest.name,
+                                    style = H4XTypography.captionMono.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, shadow = null),
+                                    color = if (sel) AccentCyan else TextMuted
+                                )
                             }
                         }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PluginChip("SKILL.md", if (editSkillMode) palette.accentViolet else palette.secondary) {
-                            editSkillMode = true
-                        }
-                        PluginChip("plugin.json", if (!editSkillMode) palette.accentViolet else palette.secondary) {
-                            editSkillMode = false
-                        }
-                        PluginChip("Save Changes", palette.success) {
-                            val targetId = activeEditPlugin?.manifest?.id ?: return@PluginChip
-                            val res = if (editSkillMode) {
-                                manager.updateSkillMarkdown(targetId, editorDraft)
-                            } else {
-                                manager.updateManifestJson(targetId, editorDraft)
-                            }
-                            res.fold(
-                                onSuccess = {
-                                    val msg = "Saved ${if (editSkillMode) "SKILL.md" else "plugin.json"} for $targetId!"
-                                    PluginStudioBridge.setStatus(msg)
-                                    PluginStudioBridge.appendLog("editor", true, msg)
-                                },
-                                onFailure = { e ->
-                                    PluginStudioBridge.setStatus("Save failed: ${e.message}")
+                        AttachOptionBtn("SKILL.md", if (editSkillMode) AccentViolet else TextMuted) { editSkillMode = true }
+                        AttachOptionBtn("plugin.json", if (!editSkillMode) AccentViolet else TextMuted) { editSkillMode = false }
+                        Spacer(modifier = Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(AccentGreen)
+                                .clickable {
+                                    val targetId = activeEditPlugin?.manifest?.id ?: return@clickable
+                                    val res = if (editSkillMode) {
+                                        manager.updateSkillMarkdown(targetId, editorDraft)
+                                    } else {
+                                        manager.updateManifestJson(targetId, editorDraft)
+                                    }
+                                    res.fold(
+                                        onSuccess = {
+                                            PluginStudioBridge.addChatBubble(
+                                                BubbleRole.SARA,
+                                                "Saved ${if (editSkillMode) "SKILL.md" else "plugin.json"} for ${activeEditPlugin?.manifest?.name}!",
+                                                "SAVED"
+                                            )
+                                            PluginStudioBridge.setTab(StudioTab.CHAT)
+                                        },
+                                        onFailure = { e ->
+                                            PluginStudioBridge.addChatBubble(
+                                                BubbleRole.STATUS,
+                                                "Save error: ${e.message}",
+                                                "ERROR",
+                                                isError = true
+                                            )
+                                        }
+                                    )
                                 }
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "Save",
+                                style = H4XTypography.captionMono.copy(
+                                    color = Color(0xFF042F2E),
+                                    fontWeight = FontWeight.Bold,
+                                    shadow = null
+                                )
                             )
                         }
                     }
 
                     Box(
                         modifier = Modifier
+                            .weight(1f)
                             .fillMaxWidth()
-                            .height(280.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.Black.copy(alpha = 0.56f))
-                            .border(1.dp, palette.accentViolet.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                            .padding(12.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xF00B1120))
+                            .border(1.dp, CardBorder, RoundedCornerShape(14.dp))
+                            .padding(14.dp)
                     ) {
                         BasicTextField(
                             value = editorDraft,
                             onValueChange = { editorDraft = it },
-                            textStyle = H4XTypography.captionMono.copy(color = palette.primary),
-                            cursorBrush = SolidColor(palette.accentCyan),
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-
-                // ===== TAB 4: LIVE OUTPUT LOGS =====
-                StudioTab.LOGS -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Live runs from Touch & Sara Voice", style = H4XTypography.captionMono, color = palette.secondary)
-                        PluginChip("Clear", palette.warning) { PluginStudioBridge.clearLogs() }
-                    }
-                    if (logs.isEmpty()) {
-                        Text(
-                            "No plugin runs yet. Try Video Editor or ask Sara by voice!",
-                            style = H4XTypography.bodyLight,
-                            color = palette.secondary
-                        )
-                    }
-                    logs.forEach { entry ->
-                        Column(
+                            textStyle = TextStyle(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp,
+                                color = TextPrimary
+                            ),
+                            cursorBrush = SolidColor(AccentCyan),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.Black.copy(alpha = 0.42f))
-                                .border(
-                                    1.dp,
-                                    if (entry.ok) palette.success.copy(alpha = 0.35f) else palette.warning.copy(alpha = 0.45f),
-                                    RoundedCornerShape(10.dp)
-                                )
-                                .padding(10.dp)
-                        ) {
-                            Text(
-                                text = "${entry.source} · ${fmt.format(Date(entry.atMs))}",
-                                style = H4XTypography.captionMono.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                                color = if (entry.ok) palette.success else palette.warning
-                            )
-                            Text(
-                                text = entry.message,
-                                style = H4XTypography.captionMono,
-                                color = palette.primary
-                            )
-                        }
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                        )
                     }
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
             }
-            Spacer(modifier = Modifier.height(18.dp))
         }
     }
 }
 
 @Composable
-private fun StudioField(
-    value: String,
-    placeholder: String,
-    onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier
+private fun ChatBubbleRow(bubble: PluginStudioBridge.ChatBubble) {
+    val isUser = bubble.role == BubbleRole.USER
+    val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+    ) {
+        if (!isUser) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .padding(end = 8.dp, top = 2.dp)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(if (bubble.isError) AccentRed.copy(alpha = 0.25f) else Color(0xFF1E293B))
+                    .border(1.dp, if (bubble.isError) AccentRed else AccentCyan.copy(alpha = 0.5f), CircleShape)
+            ) {
+                Text(
+                    text = if (bubble.isError) "!" else "S",
+                    style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (bubble.isError) AccentRed else AccentCyan)
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .widthIn(max = 290.dp)
+                .clip(
+                    RoundedCornerShape(
+                        topStart = if (isUser) 18.dp else 4.dp,
+                        topEnd = if (isUser) 4.dp else 18.dp,
+                        bottomStart = 18.dp,
+                        bottomEnd = 18.dp
+                    )
+                )
+                .then(
+                    if (isUser) {
+                        Modifier.background(UserBubbleBrush)
+                    } else {
+                        Modifier
+                            .background(if (bubble.isError) Color(0xFF2D1520) else CardBg)
+                            .border(1.dp, if (bubble.isError) AccentRed.copy(alpha = 0.5f) else CardBorder, RoundedCornerShape(18.dp))
+                    }
+                )
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (bubble.badge.isNotBlank() && !isUser) {
+                Text(
+                    text = bubble.badge,
+                    style = H4XTypography.captionMono.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold, shadow = null),
+                    color = if (bubble.isError) AccentRed else AccentCyan
+                )
+            }
+            Text(
+                text = bubble.text,
+                style = H4XTypography.bodyLight.copy(fontSize = 14.sp, lineHeight = 20.sp, shadow = null),
+                color = if (isUser) Color.White else TextPrimary
+            )
+            Text(
+                text = fmt.format(Date(bubble.atMs)),
+                style = TextStyle(fontSize = 10.sp, color = if (isUser) Color.White.copy(alpha = 0.7f) else TextMuted),
+                modifier = Modifier.align(Alignment.End)
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickStarterCard(
+    title: String,
+    subtitle: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
 ) {
-    val palette = LocalH4XPalette.current
-    Box(
+    Column(
         modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.Black.copy(alpha = 0.45f))
-            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF172038))
+            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
-        if (value.isEmpty()) {
-            Text(placeholder, style = H4XTypography.captionMono, color = palette.secondary)
-        }
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            textStyle = H4XTypography.statusMono.copy(color = palette.primary),
-            cursorBrush = SolidColor(palette.accentCyan),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
+        Text(
+            text = title,
+            style = H4XTypography.statusMono.copy(fontSize = 13.sp, fontWeight = FontWeight.Bold, shadow = null),
+            color = accent,
+            maxLines = 1
+        )
+        Text(
+            text = subtitle,
+            style = H4XTypography.captionMono.copy(fontSize = 10.5.sp, shadow = null),
+            color = TextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
 @Composable
-private fun PluginChip(
+private fun AttachOptionBtn(
+    label: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(accent.copy(alpha = 0.14f))
+            .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = label,
+            style = H4XTypography.captionMono.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, shadow = null),
+            color = accent,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun HeaderIconBtn(
     label: String,
     accent: Color,
     onClick: () -> Unit
 ) {
-    Text(
-        text = label,
-        style = H4XTypography.captionMono.copy(fontWeight = FontWeight.Bold),
-        color = accent,
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(accent.copy(alpha = 0.14f))
-            .border(1.dp, accent.copy(alpha = 0.50f), RoundedCornerShape(10.dp))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
+            .background(Color(0xFF172038))
+            .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 6.dp)
-    )
+    ) {
+        Text(
+            text = label,
+            style = H4XTypography.captionMono.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold, shadow = null),
+            color = accent,
+            maxLines = 1
+        )
+    }
 }

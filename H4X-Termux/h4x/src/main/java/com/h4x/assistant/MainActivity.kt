@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
                 requestStartupPermissions()
             }
             val isDarkTheme by controller.prefs.isDarkThemeFlow.collectAsState()
+            val useCursiveFont by controller.prefs.useCursiveFontFlow.collectAsState()
             val echoGuardEnabled by controller.prefs.echoGuardFlow.collectAsState()
             val visionEnabled by controller.prefs.visionEnabledFlow.collectAsState()
             val orbState by controller.orbState.collectAsState()
@@ -147,7 +148,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            H4XTheme(isDark = isDarkTheme) {
+            H4XTheme(isDark = isDarkTheme, useCursive = useCursiveFont) {
                 LicenseGate {
                 Box(modifier = Modifier.fillMaxSize()) {
                     val wallpaperScrimAlpha = 0f
