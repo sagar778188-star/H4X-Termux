@@ -162,6 +162,56 @@ class PluginManager private constructor(context: Context) {
         return ok
     }
 
+    fun updateSkillMarkdown(id: String, content: String): Result<Unit> {
+        val plugin = findPlugin(id)
+            ?: return Result.failure(IllegalArgumentException("Plugin '$id' not found."))
+        return runCatching {
+            File(plugin.dirPath, "SKILL.md").writeText(content.trim())
+            reload()
+        }
+    }
+
+    fun readManifestRaw(id: String): String {
+        val plugin = findPlugin(id) ?: return ""
+        val f = File(plugin.dirPath, "plugin.json")
+        return runCatching { if (f.exists()) f.readText() else "" }.getOrDefault("")
+    }
+
+    fun updateManifestJson(id: String, rawJson: String): Result<Unit> {
+        val plugin = findPlugin(id)
+            ?: return Result.failure(IllegalArgumentException("Plugin '$id' not found."))
+        return runCatching {
+            // Validate JSON before overwriting
+            gson.fromJson(rawJson, PluginManifest::class.java)
+                ?: throw IllegalArgumentException("Invalid plugin.json structure.")
+            File(plugin.dirPath, "plugin.json").writeText(rawJson.trim())
+            reload()
+        }
+    }
+
+    /** Copies a content:// video URI to /sdcard/Movies/H4X_Edits/input_<ts>.mp4 (or cache) so Termux ffmpeg can read it cleanly. */
+    fun stageMediaUriForTermux(uri: Uri): Result<String> {
+        val name = resolveDisplayName(uri).ifBlank { "media_${System.currentTimeMillis()}.mp4" }
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val ext = name.substringAfterLast(".", "mp4")
+        val targetDirs = listOf(
+            File("/sdcard/Movies/H4X_Edits"),
+            File(appContext.getExternalFilesDir("media") ?: appContext.filesDir, "imports")
+        )
+        for (dir in targetDirs) {
+            val saved = runCatching {
+                dir.mkdirs()
+                val dst = File(dir, "in_${System.currentTimeMillis()}.$ext")
+                appContext.contentResolver.openInputStream(uri)?.use { inp ->
+                    dst.outputStream().use { out -> inp.copyTo(out) }
+                } ?: return@runCatching null
+                if (dst.exists() && dst.length() > 0L) dst.absolutePath else null
+            }.getOrNull()
+            if (saved != null) return Result.success(saved)
+        }
+        return Result.failure(IllegalStateException("Could not copy selected video for FFmpeg."))
+    }
+
     fun findPlugin(idOrName: String): InstalledPlugin? {
         val q = idOrName.trim().lowercase()
         if (q.isEmpty()) return null

@@ -63,6 +63,38 @@
             </intent-filter>
         </activity>
 
+        <!-- 3rd standalone launcher app inside the same single APK: Plugin Sara Studio -->
+        <activity
+            android:name="com.h4x.assistant.PluginSaraActivity"
+            android:exported="true"
+            android:label="@string/plugin_sara_app_name"
+            android:icon="@mipmap/plugin_sara_launcher"
+            android:roundIcon="@mipmap/plugin_sara_launcher_round"
+            android:theme="@style/Theme.H4X"
+            android:taskAffinity="com.h4x.assistant.plugins"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/zip" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name="com.h4x.assistant.ui.call.CallActivity"
             android:exported="false"

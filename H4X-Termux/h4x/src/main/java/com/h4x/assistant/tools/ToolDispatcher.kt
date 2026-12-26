@@ -708,15 +708,100 @@ class ToolDispatcher(
                 } else fail("not_found", "Plugin '${args.str("name")}' not found. Call list_plugins first.")
             }
             "run_plugin_script" -> {
+                val pid = args.str("plugin_id")
+                val pArgs = args.str("args")
                 val pm = com.h4x.assistant.data.PluginManager.get(context)
-                val cmdRes = pm.buildTermuxCommand(args.str("plugin_id"), args.str("args"))
+                val cmdRes = pm.buildTermuxCommand(pid, pArgs)
                 cmdRes.fold(
                     onSuccess = { cmd ->
-                        termuxBridge.runCommand(command = cmd, background = true)
+                        com.h4x.assistant.data.PluginStudioBridge.appendLog("Sara Voice:$pid", true, "Running: $pArgs")
+                        val out = termuxBridge.runCommand(command = cmd, background = true)
+                        val ok = out.get("ok")?.asBoolean == true
+                        val detail = out.get("stdout")?.asString?.takeLast(240).orEmpty()
+                            .ifBlank { out.get("stderr")?.asString?.takeLast(240).orEmpty() }
+                        com.h4x.assistant.data.PluginStudioBridge.appendLog("Sara Voice:$pid", ok, detail.ifBlank { if (ok) "Done" else "Failed" })
+                        out
                     },
                     onFailure = { e ->
+                        com.h4x.assistant.data.PluginStudioBridge.appendLog("Sara Voice:$pid", false, e.message ?: "error")
                         fail("plugin_run_failed", e.message ?: "Could not run plugin script.")
                     }
+                )
+            }
+            "open_plugin_sara" -> {
+                val tab = args.str("tab", "plugins")
+                val pid = args.str("plugin_id")
+                val ok = com.h4x.assistant.data.PluginStudioBridge.openPluginSaraApp(context, tabName = tab, pluginId = pid)
+                if (ok) {
+                    JsonObject().apply {
+                        addProperty("ok", true)
+                        addProperty("tab", tab)
+                        addProperty("message", "Opened Plugin Sara app on the $tab tab.")
+                    }
+                } else fail("launch_failed", "Could not open Plugin Sara app.")
+            }
+            "edit_video_quick" -> {
+                val action = args.str("action", "reels").lowercase()
+                val inPath = args.str("input_path").trim()
+                val p1 = args.str("param").trim()
+                val p2 = args.str("param2").trim()
+                val ts = System.currentTimeMillis() / 1000
+                val outPath = args.str("output_path").trim().ifBlank {
+                    if (action == "thumbnail") "/sdcard/Movies/H4X_Edits/cover_$ts.jpg"
+                    else if (action == "audio") "/sdcard/Movies/H4X_Edits/audio_$ts.mp3"
+                    else "/sdcard/Movies/H4X_Edits/${action}_$ts.mp4"
+                }
+                if (inPath.isEmpty()) {
+                    fail("invalid_arg", "input_path is required.")
+                } else {
+                    fun sq(s: String) = "'${s.replace("'", "'\\''")}'"
+                    val (pid, scriptArgs) = when (action) {
+                        "thumbnail" -> "thumbnail-poster-maker" to "reel ${sq(inPath)} ${sq(p1.ifBlank { "H4X" })} ${sq(outPath)}"
+                        "trim" -> "reel-video-editor" to "trim ${sq(inPath)} ${p1.ifBlank { "0" }} ${p2.ifBlank { "15" }} ${sq(outPath)}"
+                        "speed" -> "reel-video-editor" to "speed ${sq(inPath)} ${p1.ifBlank { "1.5" }} ${sq(outPath)}"
+                        "filter" -> "reel-video-editor" to "filter ${sq(inPath)} ${p1.ifBlank { "cyberpunk" }} ${sq(outPath)}"
+                        "text" -> "reel-video-editor" to "text ${sq(inPath)} ${sq(p1.ifBlank { "Sara Edit" })} ${sq(outPath)}"
+                        "music" -> "reel-video-editor" to "music ${sq(inPath)} ${sq(p1)} ${sq(outPath)} ${p2.ifBlank { "0.25" }}"
+                        "subtitles" -> "reel-video-editor" to "subtitles ${sq(inPath)} ${sq(p1)} ${sq(outPath)}"
+                        "audio" -> "reel-video-editor" to "audio ${sq(inPath)} ${sq(outPath)}"
+                        "compress" -> "reel-video-editor" to "compress ${sq(inPath)} ${sq(outPath)}"
+                        else -> "reel-video-editor" to "reels ${sq(inPath)} ${sq(outPath)}"
+                    }
+                    com.h4x.assistant.data.PluginStudioBridge.setVideoPath(inPath)
+                    com.h4x.assistant.data.PluginStudioBridge.setAction(action)
+                    com.h4x.assistant.data.PluginStudioBridge.setTab(com.h4x.assistant.data.PluginStudioBridge.StudioTab.EDITOR)
+                    val pm = com.h4x.assistant.data.PluginManager.get(context)
+                    val cmdRes = pm.buildTermuxCommand(pid, scriptArgs)
+                    cmdRes.fold(
+                        onSuccess = { cmd ->
+                            com.h4x.assistant.data.PluginStudioBridge.setStatus("Sara editing ($action)…")
+                            com.h4x.assistant.data.PluginStudioBridge.appendLog("Sara Video:$action", true, "Rendering $outPath")
+                            val out = termuxBridge.runCommand(command = cmd, background = true)
+                            val ok = out.get("ok")?.asBoolean == true
+                            val detail = out.get("stdout")?.asString?.takeLast(240).orEmpty()
+                                .ifBlank { out.get("stderr")?.asString?.takeLast(240).orEmpty() }
+                            com.h4x.assistant.data.PluginStudioBridge.setStatus(if (ok) "Done: $outPath" else "Edit failed: $detail")
+                            com.h4x.assistant.data.PluginStudioBridge.appendLog("Sara Video:$action", ok, detail.ifBlank { outPath })
+                            out.apply { addProperty("output_path", outPath) }
+                        },
+                        onFailure = { e -> fail("plugin_run_failed", e.message ?: "Video edit failed.") }
+                    )
+                }
+            }
+            "update_plugin_skill" -> {
+                val pid = args.str("plugin_id")
+                val md = args.str("skill_markdown")
+                val res = com.h4x.assistant.data.PluginManager.get(context).updateSkillMarkdown(pid, md)
+                res.fold(
+                    onSuccess = {
+                        com.h4x.assistant.data.PluginStudioBridge.appendLog("Sara Skill", true, "Updated SKILL.md for $pid")
+                        JsonObject().apply {
+                            addProperty("ok", true)
+                            addProperty("plugin_id", pid)
+                            addProperty("message", "Updated SKILL.md for $pid live inside Plugin Sara.")
+                        }
+                    },
+                    onFailure = { e -> fail("skill_update_failed", e.message ?: "Could not update SKILL.md.") }
                 )
             }
             "install_plugin_from_github" -> {
@@ -904,6 +989,7 @@ class ToolDispatcher(
             "teach_sara", "record_preference_feedback", "get_learning_profile",
             "create_custom_skill", "quick_habit_macros", "set_wallpaper",
             "list_plugins", "toggle_plugin", "get_plugin_instructions", "run_plugin_script", "install_plugin_from_github",
+            "open_plugin_sara", "edit_video_quick", "update_plugin_skill",
             "termux_run_command", "termux_type",
             "set_voice", "set_talk_mode",
             "open_camera", "switch_camera", "record_camera_video", "close_camera",
@@ -928,6 +1014,7 @@ class ToolDispatcher(
             "teach_sara", "record_preference_feedback", "get_learning_profile",
             "create_custom_skill", "quick_habit_macros",
             "toggle_plugin", "run_plugin_script", "install_plugin_from_github",
+            "open_plugin_sara", "edit_video_quick", "update_plugin_skill",
             "open_camera", "switch_camera", "record_camera_video", "close_camera", "ask_local_qwen",
             "start_gaming_mode", "game_action"
         )

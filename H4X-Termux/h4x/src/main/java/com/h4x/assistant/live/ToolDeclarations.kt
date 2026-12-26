@@ -675,6 +675,44 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "open_plugin_sara",
+                    "Launch the standalone Plugin Sara 3rd app directly (bundled in this APK) to manage plugins, edit videos, or edit SKILL.md files.",
+                    props = mapOf(
+                        "tab" to prop("string", "Tab to open: plugins, editor (Video Editor), skills (Skill Editor), or logs", listOf("plugins", "editor", "skills", "logs")),
+                        "plugin_id" to prop("string", "Optional plugin id to pre-select (e.g. reel-video-editor)")
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "edit_video_quick",
+                    "Control Plugin Sara's Video Editor by voice to run FFmpeg actions (reels 9:16, trim, speed, filter, text, music, subtitles, thumbnail, audio, compress) and stream live logs into Plugin Sara.",
+                    props = mapOf(
+                        "action" to prop("string", "Video action", listOf("reels", "trim", "speed", "filter", "text", "music", "subtitles", "thumbnail", "audio", "compress")),
+                        "input_path" to prop("string", "Full input video path on phone (e.g. /sdcard/DCIM/Camera/v.mp4)"),
+                        "param" to prop("string", "Optional param (filter style like cyberpunk/cinematic, speed factor 1.5, text overlay, audio .mp3 path, .srt path, or trim start sec)"),
+                        "param2" to prop("string", "Optional 2nd param (trim duration sec or music volume 0.25)"),
+                        "output_path" to prop("string", "Optional output file path (defaults to /sdcard/Movies/H4X_Edits/)")
+                    ),
+                    required = listOf("action", "input_path")
+                )
+            )
+
+            add(
+                decl(
+                    "update_plugin_skill",
+                    "Edit or update a plugin's SKILL.md instructions live directly by voice (no rebuild needed).",
+                    props = mapOf(
+                        "plugin_id" to prop("string", "Plugin id or name"),
+                        "skill_markdown" to prop("string", "Updated SKILL.md content")
+                    ),
+                    required = listOf("plugin_id", "skill_markdown")
+                )
+            )
+
+            add(
+                decl(
                     "task_done",
                     "Mark the multi-step phone task complete and reset the step budget.",
                     props = mapOf("summary" to prop("string", "Short plain-English summary")),
