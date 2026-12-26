@@ -37,5 +37,5 @@ jobs:
           gh release create "${{ inputs.tag_name }}" "$APK_FILE" \
             --repo "${{ github.repository }}" \
             --title "H4X-Termux ${{ inputs.tag_name }}" \
-            --notes "H4X-Termux ${{ inputs.tag_name }} universal debug APK (Cyberpunk / Jarvis Neon Dark UI + TradingSkill merged)." \
+            --notes "H4X-Termux ${{ inputs.tag_name }} universal debug APK (2x upgraded features, Self-Learning Owner Brain, 11 live anime girl wallpapers + custom gallery video/photo picker)." \
             --latest

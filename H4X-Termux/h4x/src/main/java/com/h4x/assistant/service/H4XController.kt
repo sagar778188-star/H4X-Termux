@@ -609,7 +609,11 @@ class H4XController private constructor(context: Context) {
     private fun handleSessionFinished() {
         micExecutor.execute {
             resetStreamingTurnIds()
-            memoryStore.maybeSummarizeInBackground(prefs.getApiKey())
+            val key = prefs.getApiKey()
+            memoryStore.maybeSummarizeInBackground(key)
+            if (prefs.isAutoLearnEnabled()) {
+                com.h4x.assistant.data.AdaptiveLearningStore.get(appContext).maybeReflectInBackground(key, memoryStore)
+            }
             H4XForegroundService.dismissIncomingCallNotification(appContext)
             activeSession = null
             _inLiveSession.value = false
@@ -635,12 +639,18 @@ class H4XController private constructor(context: Context) {
         scope.launch {
             val currentList = _chatEntries.value.toMutableList()
             val targetId = if (role == ChatRole.USER) activeUserTranscriptId else activeAssistantTranscriptId
+            val isGuest = _speakerVerdict.value == OwnerVoiceGuard.SpeakerVerdict.GUEST
+            val autoLearn = prefs.isAutoLearnEnabled() && !isGuest
             // CRITICAL FIX: Persist the previous speaker's full turn BEFORE clearing its ID!
             if (role == ChatRole.USER) {
                 val finishedAssistantId = activeAssistantTranscriptId
                 if (finishedAssistantId != null) {
                     currentList.firstOrNull { it.id == finishedAssistantId }?.let {
                         memoryStore.recordTurn("assistant", it.text)
+                        if (autoLearn) {
+                            com.h4x.assistant.data.AdaptiveLearningStore.get(appContext)
+                                .observeTurn("assistant", it.text, isGuest = false)
+                        }
                     }
                     activeAssistantTranscriptId = null
                 }
@@ -649,6 +659,10 @@ class H4XController private constructor(context: Context) {
                 if (finishedUserId != null) {
                     currentList.firstOrNull { it.id == finishedUserId }?.let {
                         memoryStore.recordTurn("user", it.text)
+                        if (autoLearn) {
+                            com.h4x.assistant.data.AdaptiveLearningStore.get(appContext)
+                                .observeTurn("user", it.text, isGuest = false)
+                        }
                     }
                     activeUserTranscriptId = null
                 }
@@ -715,14 +729,33 @@ class H4XController private constructor(context: Context) {
         val aId = activeAssistantTranscriptId
         activeUserTranscriptId = null
         activeAssistantTranscriptId = null
+        val isGuest = _speakerVerdict.value == OwnerVoiceGuard.SpeakerVerdict.GUEST
+        val autoLearn = prefs.isAutoLearnEnabled() && !isGuest
         if (uId != null) {
-            current.firstOrNull { it.id == uId }?.let { memoryStore.recordTurn("user", it.text) }
+            current.firstOrNull { it.id == uId }?.let {
+                memoryStore.recordTurn("user", it.text)
+                if (autoLearn) {
+                    com.h4x.assistant.data.AdaptiveLearningStore.get(appContext)
+                        .observeTurn("user", it.text, isGuest = false)
+                }
+            }
         }
         if (aId != null) {
-            current.firstOrNull { it.id == aId }?.let { memoryStore.recordTurn("assistant", it.text) }
+            current.firstOrNull { it.id == aId }?.let {
+                memoryStore.recordTurn("assistant", it.text)
+                if (autoLearn) {
+                    com.h4x.assistant.data.AdaptiveLearningStore.get(appContext)
+                        .observeTurn("assistant", it.text, isGuest = false)
+                }
+            }
         }
         if (uId != null || aId != null) {
-            memoryStore.maybeSummarizeInBackground(prefs.getApiKey())
+            val key = prefs.getApiKey()
+            memoryStore.maybeSummarizeInBackground(key)
+            if (autoLearn) {
+                com.h4x.assistant.data.AdaptiveLearningStore.get(appContext)
+                    .maybeReflectInBackground(key, memoryStore)
+            }
         }
     }
 
@@ -947,15 +980,31 @@ class H4XController private constructor(context: Context) {
                     showTransientError("qwen gguf missing — open settings > offline qwen model")
                     return@execute
                 }
-                val systemPrompt = "You are Sara offline Qwen coding & Termux assistant. " +
-                    "Give concise, accurate code, Linux/Termux CLI solutions, and cybersecurity guidance strictly for authorized testing and learning. " +
-                    "Keep non-code explanations brief."
+                val brain = com.h4x.assistant.data.AdaptiveLearningStore.get(appContext)
+                val taughtHit = brain.matchTaughtRule(rawUserText)
+                val ownerProfile = brain.buildAdaptiveProfileBlock(
+                    userName = prefs.getUserName(),
+                    isGuest = _speakerVerdict.value == OwnerVoiceGuard.SpeakerVerdict.GUEST,
+                    factsCount = memoryStore.facts.value.size
+                )
+                val systemPrompt = buildString {
+                    appendLine("You are Sara offline Qwen coding & Termux assistant for ${prefs.getUserName()}.")
+                    appendLine("Give concise, accurate code, Linux/Termux CLI solutions, and cybersecurity guidance strictly for authorized testing and learning. Keep non-code explanations brief.")
+                    if (ownerProfile.isNotBlank()) appendLine(ownerProfile)
+                    if (taughtHit != null) {
+                        appendLine("Owner specifically taught you: when '${taughtHit.trigger}', respond/follow: '${taughtHit.response}'.")
+                    }
+                }.trim()
                 val res = qwen.chatOnce(systemPrompt, qwenPrompt)
                 if (res.isSuccess) {
                     val reply = res.getOrThrow().trim().ifBlank { "done." }
                     appendExactEntry(ChatRole.ASSISTANT, reply)
                     memoryStore.recordTurn("user", rawUserText)
                     memoryStore.recordTurn("assistant", reply)
+                    if (prefs.isAutoLearnEnabled() && _speakerVerdict.value != OwnerVoiceGuard.SpeakerVerdict.GUEST) {
+                        brain.observeTurn("user", rawUserText, isGuest = false)
+                        brain.observeTurn("assistant", reply, isGuest = false)
+                    }
                     _orbState.value = OrbState.SPEAKING
                     speakOfflineReply(reply) {
                         if (!offlineActive.get() && activeSession == null) {

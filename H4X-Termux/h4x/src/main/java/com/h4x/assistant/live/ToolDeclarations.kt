@@ -553,6 +553,75 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "teach_sara",
+                    "Teach Sara a permanent custom rule, Q&A, shortcut, or personal lesson so when the user mentions the trigger later, Sara replies using what they taught her.",
+                    props = mapOf(
+                        "trigger" to prop("string", "Phrase, question, or topic trigger taught by the owner"),
+                        "response" to prop("string", "How Sara should reply or what she should do/remember"),
+                        "category" to prop("string", "Optional category: custom, personal, game_lesson, coding, shortcut")
+                    ),
+                    required = listOf("trigger", "response")
+                )
+            )
+
+            add(
+                decl(
+                    "record_preference_feedback",
+                    "Save owner feedback or correction about Sara's reply style or behavior so she adapts permanently and never repeats the mistake.",
+                    props = mapOf(
+                        "kind" to prop("string", "correction, like, or dislike", listOf("correction", "like", "dislike")),
+                        "note" to prop("string", "Exact feedback or correction rule from the owner")
+                    ),
+                    required = listOf("kind", "note")
+                )
+            )
+
+            add(
+                decl(
+                    "get_learning_profile",
+                    "Return Sara's self-learning brain stats: Brain Level, XP, language/length preferences, top topics, most used tools, taught rules, and corrections."
+                )
+            )
+
+            add(
+                decl(
+                    "create_custom_skill",
+                    "Create or update a permanent markdown skill/guide file in Sara's Skills folder so she always remembers multi-step instructions.",
+                    props = mapOf(
+                        "name" to prop("string", "Short skill name without spaces, e.g. my_termux_setup"),
+                        "content" to prop("string", "Markdown notes, commands, or tips for this skill")
+                    ),
+                    required = listOf("name", "content")
+                )
+            )
+
+            add(
+                decl(
+                    "quick_habit_macros",
+                    "Create, list, get, or delete saved multi-step routine macros (e.g. 'coding setup', 'gaming prep').",
+                    props = mapOf(
+                        "action" to prop("string", "save, list, run, or delete", listOf("save", "list", "run", "delete")),
+                        "name" to prop("string", "Macro name"),
+                        "commands" to prop("string", "Steps or shell commands (required for save)")
+                    ),
+                    required = listOf("action")
+                )
+            )
+
+            add(
+                decl(
+                    "set_wallpaper",
+                    "Change the app's live anime girl wallpaper immediately by name, 'next', or 'random'. Available: Sakura Live, Azure Rain, Violet Cyber, Crimson Ember, Golden Dusk, Winter Frost, Neon Tokyo, Emerald Mist, Sakura Night, Starlight, Peach Sunset.",
+                    props = mapOf(
+                        "name" to prop("string", "Wallpaper name, 'next', or 'random'"),
+                        "motion" to prop("boolean", "Optional toggle for live parallax & particle FX")
+                    ),
+                    required = listOf("name")
+                )
+            )
+
+            add(
+                decl(
                     "task_done",
                     "Mark the multi-step phone task complete and reset the step budget.",
                     props = mapOf("summary" to prop("string", "Short plain-English summary")),
