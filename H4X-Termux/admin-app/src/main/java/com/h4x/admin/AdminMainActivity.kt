@@ -1,5 +1,7 @@
 package com.h4x.admin
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -62,7 +64,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
@@ -84,6 +90,29 @@ private val AccentAmber = Color(0xFFF5A524)
 private val TextPrimary = Color(0xFFF0F4FA)
 private val TextMuted = Color(0xFF8FA0B5)
 private const val DAY_MS = 86_400_000L
+private const val RTDB_RULES_URL =
+    "https://console.firebase.google.com/u/2/project/gen-lang-client-0598976757/database/gen-lang-client-0598976757-default-rtdb/rules"
+private val RTDB_RULES_JSON = """{
+  "rules": {
+    "config": {
+      "app": {
+        ".read": "auth != null",
+        ".write": "auth != null && auth.token.email_verified === true && auth.token.email === 'sagar76673268@gmail.com'"
+      }
+    },
+    "users": {
+      ".read": "auth != null && auth.token.email_verified === true && auth.token.email === 'sagar76673268@gmail.com'",
+      "${'$'}deviceId": {
+        ".read": "auth != null",
+        ".write": "auth != null && ((auth.token.email_verified === true && auth.token.email === 'sagar76673268@gmail.com') || (!data.exists() && ${'$'}deviceId.matches(/^[0-9a-f]{64}${'$'}/) && newData.child('plan').val() === 'free' && newData.child('status').val() === 'active' && newData.child('createdAt').isNumber() && newData.child('lastSeen').isNumber() && newData.child('appVersion').isString() && newData.child('appVersion').val().length < 41 && newData.child('deviceName').isString() && newData.child('deviceName').val().length < 61) || (data.exists() && newData.child('plan').val() === data.child('plan').val() && newData.child('status').val() === data.child('status').val() && newData.child('expiresAt').val() === data.child('expiresAt').val() && newData.child('createdAt').val() === data.child('createdAt').val() && newData.child('appVersion').isString() && newData.child('appVersion').val().length < 41 && newData.child('deviceName').isString() && newData.child('deviceName').val().length < 61))"
+      }
+    },
+    "adminNotes": {
+      ".read": "auth != null && auth.token.email_verified === true && auth.token.email === 'sagar76673268@gmail.com'",
+      ".write": "auth != null && auth.token.email_verified === true && auth.token.email === 'sagar76673268@gmail.com'"
+    }
+  }
+}"""
 
 private data class ManagedUser(
     val id: String,
@@ -309,11 +338,13 @@ private fun LoginScreen(
     onEditConfig: () -> Unit,
     onAuthenticated: (FirebaseUser) -> Unit
 ) {
+    val ctx = LocalContext.current
     var email by remember { mutableStateOf(defaultEmail) }
     var password by remember { mutableStateOf("") }
     var createMode by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var info by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier
@@ -326,14 +357,20 @@ private fun LoginScreen(
     ) {
         Text("Sara Admin", color = TextPrimary, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
+        StatusBadge("✓ CONNECTED: gen-lang-client-0598976757", AccentGreen)
+        Spacer(Modifier.height(8.dp))
         Text(
-            if (createMode) "Create Owner Admin Account" else "Realtime Database Control Panel (Connected)",
-            color = AccentCyan,
-            fontSize = 13.5.sp
+            if (createMode) "Create Owner Admin Account" else "Sign In with your Owner Password",
+            color = TextMuted,
+            fontSize = 13.sp
         )
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(22.dp))
         if (!error.isNullOrBlank()) {
             BannerMsg(error.orEmpty(), isError = true)
+            Spacer(Modifier.height(10.dp))
+        }
+        if (!info.isNullOrBlank()) {
+            BannerMsg(info.orEmpty(), isError = false)
             Spacer(Modifier.height(10.dp))
         }
         AdminTextField(email, { email = it }, "Admin Email", keyboardType = KeyboardType.Email)
@@ -355,24 +392,54 @@ private fun LoginScreen(
                 }
                 loading = true
                 error = null
+                info = null
                 val auth = FirebaseAuth.getInstance()
-                val task = if (createMode) {
+                if (createMode) {
                     auth.createUserWithEmailAndPassword(e, password)
+                        .addOnSuccessListener { res ->
+                            loading = false
+                            val u = res.user
+                            if (u != null) {
+                                if (!u.isEmailVerified) u.sendEmailVerification()
+                                onAuthenticated(u)
+                            }
+                        }
+                        .addOnFailureListener { ex ->
+                            if (ex is FirebaseAuthUserCollisionException) {
+                                // Account already exists — try signing in automatically with this password!
+                                auth.signInWithEmailAndPassword(e, password)
+                                    .addOnSuccessListener { res ->
+                                        loading = false
+                                        val u = res.user
+                                        if (u != null) {
+                                            if (!u.isEmailVerified) u.sendEmailVerification()
+                                            onAuthenticated(u)
+                                        }
+                                    }
+                                    .addOnFailureListener {
+                                        loading = false
+                                        createMode = false
+                                        error = "This account already exists. Enter your password or tap 'Forgot Password?' below to reset it in Gmail."
+                                    }
+                            } else {
+                                loading = false
+                                error = ex.localizedMessage ?: "Account creation failed."
+                            }
+                        }
                 } else {
                     auth.signInWithEmailAndPassword(e, password)
-                }
-                task.addOnSuccessListener { res ->
-                    loading = false
-                    val u = res.user
-                    if (u != null) {
-                        if (createMode && !u.isEmailVerified) {
-                            u.sendEmailVerification()
+                        .addOnSuccessListener { res ->
+                            loading = false
+                            val u = res.user
+                            if (u != null) {
+                                if (!u.isEmailVerified) u.sendEmailVerification()
+                                onAuthenticated(u)
+                            }
                         }
-                        onAuthenticated(u)
-                    }
-                }.addOnFailureListener { ex ->
-                    loading = false
-                    error = ex.localizedMessage ?: "Authentication failed."
+                        .addOnFailureListener { ex ->
+                            loading = false
+                            error = ex.localizedMessage ?: "Sign in failed. Tap 'Forgot Password?' to reset."
+                        }
                 }
             },
             enabled = !loading,
@@ -387,14 +454,31 @@ private fun LoginScreen(
             }
         }
         Spacer(Modifier.height(10.dp))
-        TextButton(onClick = { createMode = !createMode; error = null }) {
+        TextButton(
+            onClick = {
+                val e = email.trim().lowercase()
+                if (e.isBlank()) {
+                    error = "Enter your email first."
+                    return@TextButton
+                }
+                error = null
+                FirebaseAuth.getInstance().sendPasswordResetEmail(e)
+                    .addOnSuccessListener {
+                        info = "Password reset link sent to $e! Open Gmail, set a new password, then Sign In here."
+                        Toast.makeText(ctx, "Reset email sent!", Toast.LENGTH_SHORT).show()
+                    }
+                    .addOnFailureListener { ex ->
+                        error = ex.localizedMessage ?: "Could not send reset email."
+                    }
+            }
+        ) {
+            Text("Forgot Password? Send Reset Email", color = AccentAmber, fontWeight = FontWeight.SemiBold)
+        }
+        TextButton(onClick = { createMode = !createMode; error = null; info = null }) {
             Text(
                 if (createMode) "Already have an account? Sign In" else "First time? Create Admin Account",
                 color = AccentCyan
             )
-        }
-        TextButton(onClick = onEditConfig) {
-            Text("Edit Firebase Config", color = TextMuted)
         }
     }
 }
@@ -406,8 +490,38 @@ private fun VerifyEmailScreen(
     onLogout: () -> Unit
 ) {
     val ctx = LocalContext.current
-    var msg by remember { mutableStateOf("Database rules require email_verified === true. Open your Gmail and click the verification link once.") }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var msg by remember { mutableStateOf("We sent a verification link to your Gmail. Tap the link once and come right back — this screen will unlock automatically!") }
     var busy by remember { mutableStateOf(false) }
+
+    fun checkVerified(silent: Boolean = false) {
+        val u = user ?: return
+        if (!silent) busy = true
+        u.reload().addOnSuccessListener {
+            u.getIdToken(true).addOnSuccessListener {
+                busy = false
+                if (u.isEmailVerified) {
+                    onVerified()
+                } else if (!silent) {
+                    msg = "Still not verified yet. Open Gmail and tap the link first."
+                }
+            }.addOnFailureListener {
+                busy = false
+                if (!silent) msg = it.localizedMessage ?: "Token refresh failed."
+            }
+        }.addOnFailureListener {
+            busy = false
+            if (!silent) msg = it.localizedMessage ?: "Reload failed."
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, user) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) checkVerified(silent = true)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(
         modifier = Modifier
@@ -424,26 +538,7 @@ private fun VerifyEmailScreen(
         BannerMsg(msg, isError = false)
         Spacer(Modifier.height(18.dp))
         Button(
-            onClick = {
-                val u = user ?: return@Button
-                busy = true
-                u.reload().addOnSuccessListener {
-                    u.getIdToken(true).addOnSuccessListener {
-                        busy = false
-                        if (u.isEmailVerified) {
-                            onVerified()
-                        } else {
-                            msg = "Still not verified yet. Tap the link sent to your Gmail first."
-                        }
-                    }.addOnFailureListener {
-                        busy = false
-                        msg = it.localizedMessage ?: "Token refresh failed."
-                    }
-                }.addOnFailureListener {
-                    busy = false
-                    msg = it.localizedMessage ?: "Reload failed."
-                }
-            },
+            onClick = { checkVerified(silent = false) },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth().height(48.dp),
             shape = RoundedCornerShape(12.dp),
@@ -642,7 +737,38 @@ private fun DashboardScreen(
         }
 
         if (!liveError.isNullOrBlank()) {
-            BannerMsg(liveError.orEmpty(), isError = true)
+            val clip = LocalClipboardManager.current
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = AccentRed.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.4f))
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(liveError.orEmpty(), color = TextPrimary, fontSize = 12.5.sp)
+                    if (liveError.orEmpty().contains("permission", ignoreCase = true)) {
+                        Text(
+                            "One-time fix: Tap 'Copy Rules', open Firebase Rules, paste & click Publish.",
+                            color = AccentAmber,
+                            fontSize = 12.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SmallChipBtn("Copy Rules JSON", AccentCyan, Color(0xFF04222B)) {
+                                clip.setText(AnnotatedString(RTDB_RULES_JSON))
+                                toast("Rules JSON copied!")
+                            }
+                            SmallChipBtn("Open Rules Console", SurfaceElevated, TextPrimary) {
+                                runCatching {
+                                    ctx.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(RTDB_RULES_URL))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             Spacer(Modifier.height(8.dp))
         }
 

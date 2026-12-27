@@ -4,6 +4,15 @@ on:
   push:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      build_target:
+        description: 'both or admin_only'
+        required: false
+        default: 'both'
+        type: choice
+        options:
+          - both
+          - admin_only
 
 jobs:
   build:
@@ -41,12 +50,17 @@ jobs:
       - name: Build User & Admin Debug APKs
         run: |
           set -o pipefail
-          cd H4X-Termux && ./gradlew :app:assembleDebug :admin-app:assembleDebug --no-daemon 2>&1 | tee /tmp/gradle-build.log || {
+          TASKS=":app:assembleDebug :admin-app:assembleDebug"
+          if [ "${{ inputs.build_target }}" = "admin_only" ]; then
+            TASKS=":admin-app:assembleDebug"
+          fi
+          cd H4X-Termux && ./gradlew $TASKS --no-daemon 2>&1 | tee /tmp/gradle-build.log || {
             echo "::error::$(grep -E '^e: |FAILURE:|What went wrong:|> ' /tmp/gradle-build.log | head -n 30 | tr '\n' ' ')"
             exit 1
           }
 
       - name: Upload Universal User APK
+        if: inputs.build_target != 'admin_only'
         uses: actions/upload-artifact@v4
         with:
           name: H4X-Termux-debug-universal

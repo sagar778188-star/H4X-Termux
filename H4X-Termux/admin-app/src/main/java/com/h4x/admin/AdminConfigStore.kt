@@ -32,6 +32,8 @@ object AdminConfigStore {
     private const val K_DB_URL = "database_url"
     private const val K_EMAIL = "admin_email"
     const val DEFAULT_ADMIN_EMAIL = "sagar76673268@gmail.com"
+    const val DEFAULT_PROJECT_ID = "gen-lang-client-0598976757"
+    const val DEFAULT_DB_URL = "https://gen-lang-client-0598976757-default-rtdb.firebaseio.com"
 
     private fun prefs(ctx: Context): SharedPreferences {
         val app = ctx.applicationContext
@@ -54,11 +56,11 @@ object AdminConfigStore {
     fun load(ctx: Context): AdminFirebaseConfig {
         val p = prefs(ctx)
         return AdminFirebaseConfig(
-            projectId = p.getString(K_PROJECT, "").orEmpty().trim(),
+            projectId = p.getString(K_PROJECT, DEFAULT_PROJECT_ID).orEmpty().trim().ifBlank { DEFAULT_PROJECT_ID },
             apiKey = p.getString(K_API_KEY, "").orEmpty().trim(),
             appId = p.getString(K_APP_ID, "").orEmpty().trim(),
-            databaseUrl = p.getString(K_DB_URL, "").orEmpty().trim(),
-            adminEmail = p.getString(K_EMAIL, DEFAULT_ADMIN_EMAIL).orEmpty().trim().lowercase()
+            databaseUrl = p.getString(K_DB_URL, DEFAULT_DB_URL).orEmpty().trim().ifBlank { DEFAULT_DB_URL },
+            adminEmail = p.getString(K_EMAIL, DEFAULT_ADMIN_EMAIL).orEmpty().trim().lowercase().ifBlank { DEFAULT_ADMIN_EMAIL }
         )
     }
 
