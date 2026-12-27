@@ -124,7 +124,8 @@ class MainActivity : ComponentActivity() {
             val apiKey1Enabled by controller.prefs.apiKey1EnabledFlow.collectAsState()
             val apiKey2Enabled by controller.prefs.apiKey2EnabledFlow.collectAsState()
             val aiEngineMode by controller.prefs.aiEngineModeFlow.collectAsState()
-            val licenseSummary = "Personal"
+            val licenseState by LicenseManager.state.collectAsState()
+            val licenseSummary = remember(licenseState) { LicenseManager.statusSummary() }
             val userName by controller.prefs.userNameFlow.collectAsState()
             val selectedVoice by controller.prefs.voiceFlow.collectAsState()
             val wakeWordEnabled by controller.prefs.wakeWordEnabledFlow.collectAsState()
