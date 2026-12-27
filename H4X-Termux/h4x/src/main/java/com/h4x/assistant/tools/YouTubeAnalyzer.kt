@@ -31,30 +31,34 @@ class YouTubeAnalyzer(private val prefs: H4XPreferences) {
         val canonicalUrl = normalizeYouTubeUrl(rawUrl)
             ?: return fail("invalid_youtube_url", "Provide a valid YouTube link (youtube.com or youtu.be).")
 
-        val apiKey = prefs.getApiKey()
-            ?: return fail("missing_api_key", "Add your Gemini API key in settings first.")
-
-        val primary = analyzeViaGeminiFileUri(apiKey, canonicalUrl, focus)
-        if (primary != null) {
-            lastVideoUrl = canonicalUrl
-            lastAnalysisSummary = primary
-            return JsonObject().apply {
-                addProperty("ok", true)
-                addProperty("url", canonicalUrl)
-                addProperty("source", "gemini_video")
-                addProperty("analysis", primary)
-            }
+        val activeKeys = prefs.getActiveApiKeys()
+        if (activeKeys.isEmpty()) {
+            return fail("missing_api_key", "Add or turn ON a Gemini API key in settings first.")
         }
 
-        val fallback = analyzeViaPageTranscript(apiKey, canonicalUrl, focus)
-        if (fallback != null) {
-            lastVideoUrl = canonicalUrl
-            lastAnalysisSummary = fallback
-            return JsonObject().apply {
-                addProperty("ok", true)
-                addProperty("url", canonicalUrl)
-                addProperty("source", "transcript_fallback")
-                addProperty("analysis", fallback)
+        for (apiKey in activeKeys) {
+            val primary = analyzeViaGeminiFileUri(apiKey, canonicalUrl, focus)
+            if (primary != null) {
+                lastVideoUrl = canonicalUrl
+                lastAnalysisSummary = primary
+                return JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("url", canonicalUrl)
+                    addProperty("source", "gemini_video")
+                    addProperty("analysis", primary)
+                }
+            }
+
+            val fallback = analyzeViaPageTranscript(apiKey, canonicalUrl, focus)
+            if (fallback != null) {
+                lastVideoUrl = canonicalUrl
+                lastAnalysisSummary = fallback
+                return JsonObject().apply {
+                    addProperty("ok", true)
+                    addProperty("url", canonicalUrl)
+                    addProperty("source", "transcript_fallback")
+                    addProperty("analysis", fallback)
+                }
             }
         }
 
@@ -67,13 +71,14 @@ class YouTubeAnalyzer(private val prefs: H4XPreferences) {
     private fun analyzeViaGeminiFileUri(apiKey: String, url: String, focus: String): String? {
         val focusClause = if (focus.isNotBlank()) "Specific user focus: $focus\n" else ""
         val promptText = """
-            Analyze this YouTube video carefully for a live voice AI tutor.
+            Analyze this YouTube video deeply for Sara's live voice AI tutor & self-learning brain.
             $focusClause
-            Return a concise, accurate breakdown containing:
-            1) Video Title / Topic
-            2) Step-by-step workflow and concepts taught in the video
-            3) Exact tools, flags, or commands demonstrated (if any)
-            4) Clear teaching steps so I can guide and teach the user interactively in voice or Termux.
+            Return a crisp, accurate breakdown containing:
+            1) Video Title & Core Concept
+            2) Step-by-step workflow taught in the video
+            3) Exact tools, flags, settings, or commands demonstrated
+            4) Common mistakes to avoid & Termux/Android adaptations
+            5) 3 short takeaway lessons to remember and teach interactively later.
             Note: Frame cybersecurity/hacking concepts strictly for authorized labs, CTFs, and defense.
         """.trimIndent()
 

@@ -51,52 +51,57 @@ class ImageGenerator(private val context: Context, private val prefs: H4XPrefere
     fun generate(rawPrompt: String, aspectRatio: String = "1:1"): JsonObject {
         val prompt = rawPrompt.trim()
         if (prompt.isEmpty()) return fail("invalid_arg", "Image prompt is required.")
-        val apiKey = prefs.getApiKey()
-            ?: return fail("missing_api_key", "Add your Gemini API key in Settings first.")
+        val activeKeys = prefs.getActiveApiKeys()
+        if (activeKeys.isEmpty()) {
+            return fail("missing_api_key", "Add or turn ON a Gemini API key in Settings first.")
+        }
 
         val errors = ArrayList<String>()
 
-        // 1. Primary native Gemini image generation models
+        // 1. Primary native Gemini image generation models (auto-fallback across enabled keys)
         val staticGeminiModels = linkedSetOf(
             "gemini-2.5-flash-image",
             "gemini-3.1-flash-image-preview",
             "gemini-3-pro-image-preview"
         )
 
-        for (model in staticGeminiModels) {
-            val res = tryGeminiGenerateContent(apiKey, model, prompt, aspectRatio)
-            if (res.first != null) {
-                val (bytes, mime) = res.first!!
-                return finalizeAndReturn(prompt, bytes, mime, model)
+        for ((idx, apiKey) in activeKeys.withIndex()) {
+            val keyTag = "K${idx + 1}"
+            for (model in staticGeminiModels) {
+                val res = tryGeminiGenerateContent(apiKey, model, prompt, aspectRatio)
+                if (res.first != null) {
+                    val (bytes, mime) = res.first!!
+                    return finalizeAndReturn(prompt, bytes, mime, model)
+                }
+                res.second?.let { errors.add("$keyTag:$it") }
             }
-            res.second?.let { errors.add(it) }
-        }
 
-        // 2. Discover any active image models dynamically on this API key
-        val (discoveredGen, discoveredPredict) = discoverImageModels(apiKey)
-        for (model in discoveredGen) {
-            if (model in staticGeminiModels) continue
-            val res = tryGeminiGenerateContent(apiKey, model, prompt, aspectRatio)
-            if (res.first != null) {
-                val (bytes, mime) = res.first!!
-                return finalizeAndReturn(prompt, bytes, mime, model)
+            // 2. Discover any active image models dynamically on this API key
+            val (discoveredGen, discoveredPredict) = discoverImageModels(apiKey)
+            for (model in discoveredGen) {
+                if (model in staticGeminiModels) continue
+                val res = tryGeminiGenerateContent(apiKey, model, prompt, aspectRatio)
+                if (res.first != null) {
+                    val (bytes, mime) = res.first!!
+                    return finalizeAndReturn(prompt, bytes, mime, model)
+                }
+                res.second?.let { errors.add("$keyTag:$it") }
             }
-            res.second?.let { errors.add(it) }
-        }
 
-        // 3. Imagen 4 / discovered Imagen predict fallback
-        val imagenModels = linkedSetOf(
-            "imagen-4.0-fast-generate-001",
-            "imagen-4.0-generate-001"
-        ).apply { addAll(discoveredPredict) }
+            // 3. Imagen 4 / discovered Imagen predict fallback
+            val imagenModels = linkedSetOf(
+                "imagen-4.0-fast-generate-001",
+                "imagen-4.0-generate-001"
+            ).apply { addAll(discoveredPredict) }
 
-        for (model in imagenModels) {
-            val res = tryImagenPredict(apiKey, model, prompt, aspectRatio)
-            if (res.first != null) {
-                val (bytes, mime) = res.first!!
-                return finalizeAndReturn(prompt, bytes, mime, model)
+            for (model in imagenModels) {
+                val res = tryImagenPredict(apiKey, model, prompt, aspectRatio)
+                if (res.first != null) {
+                    val (bytes, mime) = res.first!!
+                    return finalizeAndReturn(prompt, bytes, mime, model)
+                }
+                res.second?.let { errors.add("$keyTag:$it") }
             }
-            res.second?.let { errors.add(it) }
         }
 
         val combined = errors.joinToString(" | ").take(320)
