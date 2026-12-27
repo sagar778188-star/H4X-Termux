@@ -42,10 +42,6 @@ dependencies {
     implementation "com.google.code.gson:gson:2.11.0"
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1"
 
-    implementation platform("com.google.firebase:firebase-bom:33.7.0")
-    implementation "com.google.firebase:firebase-auth"
-    implementation "com.google.firebase:firebase-database"
-
     implementation "com.alphacephei:vosk-android:0.3.75@aar"
     implementation "net.java.dev.jna:jna:5.18.1@aar"
 }
