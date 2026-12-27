@@ -2,6 +2,11 @@ name: Build Aanya & Sara Admin APK
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ upgrade-v0.166.0 ]
+    paths:
+      - 'aanya-sara-admin/**'
+      - '.github/workflows/build-aanya-admin.yml'
 
 jobs:
   build-admin:
