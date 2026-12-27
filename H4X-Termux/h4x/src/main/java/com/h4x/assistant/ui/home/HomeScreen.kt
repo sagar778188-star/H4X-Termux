@@ -736,21 +736,39 @@ fun HomeScreen(
                                             }
                                         }
                                     } else {
+                                        val isErrorMsg = entry.text.startsWith("[error]", ignoreCase = true)
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .then(
+                                                    if (isErrorMsg) {
+                                                        Modifier
+                                                            .clip(RoundedCornerShape(16.dp))
+                                                            .background(Color.Black.copy(alpha = 0.38f))
+                                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                                    } else Modifier
+                                                )
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null
+                                                ) { onOrbTap() },
                                             verticalAlignment = Alignment.Top,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             GeminiSparkle(
                                                 size = 20.dp,
-                                                monochrome = if (isTool) palette.success else Color(0xFF6BA5FF),
+                                                monochrome = when {
+                                                    isErrorMsg -> palette.danger
+                                                    isTool -> palette.success
+                                                    else -> Color(0xFF6BA5FF)
+                                                },
                                                 modifier = Modifier.padding(top = 3.dp)
                                             )
                                             if (entry.text.contains("```")) {
                                                 com.h4x.assistant.ui.components.RichCodeText(
                                                     text = entry.text,
                                                     textStyle = H4XTypography.bodyLight,
-                                                    textColor = Color(0xFFF0F4FA),
+                                                    textColor = Color(0xFFF5F8FF),
                                                     textAlign = TextAlign.Start,
                                                     previewTitle = "Sara Preview",
                                                     modifier = Modifier.weight(1f)
@@ -759,7 +777,7 @@ fun HomeScreen(
                                                 Text(
                                                     text = entry.text,
                                                     style = H4XTypography.bodyLight,
-                                                    color = Color(0xFFF0F4FA),
+                                                    color = if (isErrorMsg) Color(0xFFFFC5CE) else Color(0xFFF5F8FF),
                                                     modifier = Modifier.weight(1f)
                                                 )
                                             }
@@ -866,6 +884,91 @@ fun HomeScreen(
                     }
                 }
 
+                // === INLINE LIVE VOICE BAR (original tap-to-talk feel — NO blocking full-screen overlay!) ===
+                if (inSession && !glassTerminalOpen && activeView != SaraView.VIDEOS) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Color(0x5E121626))
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onToggleMute
+                                )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            micMuted -> palette.danger
+                                            orbState == OrbState.SPEAKING -> palette.accentMagenta
+                                            orbState == OrbState.THINKING -> palette.accentViolet
+                                            else -> palette.success
+                                        }
+                                    )
+                            )
+                            Text(
+                                text = if (micMuted) "Muted · tap to speak" else statusText,
+                                style = H4XTypography.captionMono.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = if (visionEnabled) "Vis" else "NoVis",
+                                style = H4XTypography.captionMono.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (visionEnabled) palette.accentViolet else Color(0xFFC5CCD8),
+                                modifier = Modifier.clickable(onClick = onToggleVision)
+                            )
+                            Text(
+                                text = if (echoGuardEnabled) "Guard" else "Duplex",
+                                style = H4XTypography.captionMono.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (echoGuardEnabled) palette.success else Color(0xFFC5CCD8),
+                                modifier = Modifier.clickable(onClick = onToggleEchoGuard)
+                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(if (micMuted) Color(0x66FF5C77) else Color.White.copy(alpha = 0.14f))
+                                    .clickable(onClick = onToggleMute)
+                            ) {
+                                if (micMuted) H4XIcons.MicOff(Color(0xFFFF8AA0), 15.dp)
+                                else H4XIcons.Mic(Color.White, 15.dp)
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xD9EA4335))
+                                    .clickable(onClick = onEndSession)
+                            ) {
+                                GeminiCloseIcon(Color.White, 14.dp)
+                            }
+                        }
+                    }
+                }
+
                 // === BOTTOM COMPOSER (Exact HTML Clone: Chat | Task pill + floating glass pill bar) ===
                 if (!glassTerminalOpen && activeView != SaraView.VIDEOS) {
                     Column(
@@ -947,16 +1050,16 @@ fun HomeScreen(
                                 ) {
                                     H4XIcons.Mic(color = Color(0xFFE3E3E3), size = 19.dp)
                                 }
-                                // Blue Live Waveform Button (HTML Clone!)
+                                // Blue Live Waveform Button (toggles inline live voice directly over wallpaper!)
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .size(40.dp)
                                         .clip(CircleShape)
-                                        .background(LiveBlueButton)
+                                        .background(if (inSession) Color(0xD90E7A5F) else LiveBlueButton)
                                         .clickable {
                                             liveOverlayDismissed = false
-                                            if (!inSession) onOrbTap()
+                                            onOrbTap()
                                         }
                                 ) {
                                     GeminiWaveformIcon(color = Color(0xFFE3E3E3), size = 20.dp)
@@ -1056,30 +1159,7 @@ fun HomeScreen(
             onToggleFont = onToggleFontStyle
         )
 
-        // === FULL-SCREEN ROTATING LIVE DIAMOND OVERLAY ===
-        AnimatedVisibility(
-            visible = inSession && !liveOverlayDismissed,
-            enter = fadeIn(tween(220)),
-            exit = fadeOut(tween(180))
-        ) {
-            GeminiLiveOverlay(
-                orbState = orbState,
-                audioLevel = audioLevel,
-                micMuted = micMuted,
-                visionEnabled = visionEnabled,
-                echoGuardEnabled = echoGuardEnabled,
-                statusText = statusText,
-                latestCaption = chatEntries.lastOrNull()?.text.orEmpty(),
-                onToggleMute = onToggleMute,
-                onToggleVision = onToggleVision,
-                onToggleEchoGuard = onToggleEchoGuard,
-                onDiamondTap = onToggleMute,
-                onClose = {
-                    liveOverlayDismissed = true
-                    onEndSession()
-                }
-            )
-        }
+        // (Inline tap-to-talk mode active directly over wallpaper — no blocking full-screen dark overlay!)
     }
 }
 

@@ -79,11 +79,11 @@ val LightH4XPalette = H4XPalette(
 
 val LocalH4XPalette = staticCompositionLocalOf { DarkH4XPalette }
 
-/** Soft shadow keeps floating text crisp over bright & dark wallpaper frames with zero boxes. */
+/** Crisp double-strength shadow keeps floating text super readable over bright anime wallpapers with zero boxes. */
 val TextDropShadow = Shadow(
-    color = Color(0xCC000000),
+    color = Color(0xE6000000),
     offset = Offset(0f, 1.5f),
-    blurRadius = 8f
+    blurRadius = 11f
 )
 
 object H4XTypography {

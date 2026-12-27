@@ -58,11 +58,14 @@ class ImageGenerator(private val context: Context, private val prefs: H4XPrefere
 
         val errors = ArrayList<String>()
 
-        // 1. Primary native Gemini image generation models (auto-fallback across enabled keys)
+        // 1. Newest native Gemini 3.x image generation models first (auto-fallback across enabled keys)
+        // Note: gemini-3.8-flash is text-output only; native images use 3.1-flash-image / 3-pro-image / Nano Banana / dynamic discovery.
         val staticGeminiModels = linkedSetOf(
-            "gemini-2.5-flash-image",
             "gemini-3.1-flash-image-preview",
-            "gemini-3-pro-image-preview"
+            "gemini-3.1-flash-image",
+            "gemini-3-pro-image-preview",
+            "gemini-nano-banana-3",
+            "gemini-2.5-flash-image"
         )
 
         for ((idx, apiKey) in activeKeys.withIndex()) {
@@ -104,13 +107,13 @@ class ImageGenerator(private val context: Context, private val prefs: H4XPrefere
             }
         }
 
-        val combined = errors.joinToString(" | ").take(320)
+        val combined = errors.joinToString(" | ").take(240)
         val friendlyHint = if (combined.contains("quota", ignoreCase = true) ||
             combined.contains("429") ||
             combined.contains("billing", ignoreCase = true) ||
             combined.contains("RESOURCE_EXHAUSTED", ignoreCase = true)
         ) {
-            "Gemini image generation returned quota/billing limit on this API key: $combined"
+            "Image quota limit (429) on active API key(s). Gemini 3.1 / 2.5 image models need billing or free quota reset in Google AI Studio. (Tip: gemini-3.8-flash is text-only; image generation uses Gemini 3.1 Flash Image / Nano Banana.)"
         } else {
             combined.ifBlank { "No supported image generation model succeeded for this API key." }
         }
@@ -135,7 +138,9 @@ class ImageGenerator(private val context: Context, private val prefs: H4XPrefere
                     val methods = obj.getAsJsonArray("supportedGenerationMethods")
                         ?.mapNotNull { runCatching { it.asString }.getOrNull() }
                         .orEmpty()
-                    if ("generateContent" in methods && rawName.contains("image", ignoreCase = true)) {
+                    if ("generateContent" in methods &&
+                        (rawName.contains("image", ignoreCase = true) || rawName.contains("banana", ignoreCase = true))
+                    ) {
                         genModels.add(rawName)
                     } else if ("predict" in methods && rawName.contains("imagen", ignoreCase = true)) {
                         predictModels.add(rawName)
@@ -143,6 +148,9 @@ class ImageGenerator(private val context: Context, private val prefs: H4XPrefere
                 }
             }
         }
+        // Prefer newest models first (e.g. 3.8 / 3.1 / 3.0 ahead of 2.5)
+        genModels.sortDescending()
+        predictModels.sortDescending()
         return genModels to predictModels
     }
 

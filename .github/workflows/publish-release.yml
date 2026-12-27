@@ -37,5 +37,5 @@ jobs:
           gh release create "${{ inputs.tag_name }}" "$APK_FILE" \
             --repo "${{ github.repository }}" \
             --title "H4X-Termux ${{ inputs.tag_name }}" \
-            --notes "H4X-Termux ${{ inputs.tag_name }} standalone universal debug APK: Admin panel & Firebase license gate completely removed (zero lock screens, works directly offline/online with your own API keys!). Includes Gemini-style borderless liquid-glass Sara UI over live wallpapers (2 apps only: Termux + Sara — Plugins Studio integrated inside Sara!), rotating Live Diamond voice overlay, dual Gemini API keys with independent ON/OFF switches + failover, global Normal/Cursive font toggle, and upgraded Accessibility diagnostics & auto-heal." \
+            --notes "H4X-Termux ${{ inputs.tag_name }} standalone universal debug APK (Admin-Free, No Firebase): Restored original inline tap-to-talk voice mode directly over the live wallpaper (no blocking full-screen dark overlay or modal overlap!), upgraded REST text model to gemini-3.8-flash, upgraded image model priority to Gemini 3.1 Flash Image / 3 Pro Image / Nano Banana + descending dynamic discovery (with clear 429 quota messaging), stronger crisp drop shadow over bright wallpapers, dual API keys with ON/OFF switches, integrated Plugins Studio, and Accessibility auto-heal." \
             --latest
