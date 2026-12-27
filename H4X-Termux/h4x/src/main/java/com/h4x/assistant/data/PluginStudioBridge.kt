@@ -49,6 +49,9 @@ object PluginStudioBridge {
     private val _statusBanner = MutableStateFlow("")
     val statusBanner: StateFlow<String> = _statusBanner.asStateFlow()
 
+    private val _openPluginsSeq = MutableStateFlow(0)
+    val openPluginsSeq: StateFlow<Int> = _openPluginsSeq.asStateFlow()
+
     private val _chatMessages = MutableStateFlow<List<ChatBubble>>(
         listOf(
             ChatBubble(
@@ -130,12 +133,19 @@ object PluginStudioBridge {
         )
     }
 
-    /** Launches the standalone `Plugin Sara` app directly (also used by Sara voice tool!). */
-    fun openPluginSaraApp(context: Context, tabName: String? = null, pluginId: String? = null): Boolean {
+    /** Switches the already-open Sara UI straight to Plugins Studio without re-launching an Activity. */
+    fun triggerOpenPluginsInPlace(tabName: String? = null, pluginId: String? = null) {
         if (!tabName.isNullOrBlank()) setTabByName(tabName)
         if (!pluginId.isNullOrBlank()) selectPlugin(pluginId)
+        _openPluginsSeq.value = _openPluginsSeq.value + 1
+    }
+
+    /** Opens the integrated Plugins Studio right inside Sara (2 apps total: Termux + Sara). */
+    fun openPluginSaraApp(context: Context, tabName: String? = null, pluginId: String? = null): Boolean {
+        triggerOpenPluginsInPlace(tabName, pluginId)
         val intent = Intent().apply {
-            setClassName(context.packageName, "com.h4x.assistant.PluginSaraActivity")
+            setClassName(context.packageName, "com.h4x.assistant.MainActivity")
+            putExtra("open_plugins", true)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
         return runCatching {

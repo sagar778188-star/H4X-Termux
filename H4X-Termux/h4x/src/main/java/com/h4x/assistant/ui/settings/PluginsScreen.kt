@@ -72,10 +72,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val SurfaceBg = Color(0xCC0B1020)
-private val CardBg = Color(0xE011182C)
-private val CardBorder = Color(0x33FFFFFF)
-private val InputBg = Color(0xF0151D33)
+private val SurfaceBg = Color.Transparent
+private val CardBg = Color(0x3D12141E)
+private val CardBorder = Color.Transparent
+private val InputBg = Color(0x52161822)
 private val UserBubbleBrush = Brush.horizontalGradient(listOf(Color(0xFF2563EB), Color(0xFF7C3AED)))
 private val AccentCyan = Color(0xFF22D3EE)
 private val AccentViolet = Color(0xFFA78BFA)

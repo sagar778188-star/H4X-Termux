@@ -6,11 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       build_target:
-        description: 'both or admin_only'
+        description: 'user_only, both, or admin_only'
         required: false
-        default: 'both'
+        default: 'user_only'
         type: choice
         options:
+          - user_only
           - both
           - admin_only
 
@@ -47,12 +48,14 @@ jobs:
           cp H4X-Termux/app/google-services.json H4X-Termux/admin-app/google-services.json
           echo "Injected google-services.json into :app and :admin-app"
 
-      - name: Build User & Admin Debug APKs
+      - name: Build Debug APKs
         run: |
           set -o pipefail
-          TASKS=":app:assembleDebug :admin-app:assembleDebug"
+          TASKS=":app:assembleDebug"
           if [ "${{ inputs.build_target }}" = "admin_only" ]; then
             TASKS=":admin-app:assembleDebug"
+          elif [ "${{ inputs.build_target }}" = "both" ]; then
+            TASKS=":app:assembleDebug :admin-app:assembleDebug"
           fi
           cd H4X-Termux && ./gradlew $TASKS --no-daemon 2>&1 | tee /tmp/gradle-build.log || {
             echo "::error::$(grep -E '^e: |FAILURE:|What went wrong:|> ' /tmp/gradle-build.log | head -n 30 | tr '\n' ' ')"
@@ -68,6 +71,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload Private Sara Admin APK (Owner Only)
+        if: inputs.build_target == 'both' || inputs.build_target == 'admin_only'
         uses: actions/upload-artifact@v4
         with:
           name: Sara-Admin-PRIVATE-debug

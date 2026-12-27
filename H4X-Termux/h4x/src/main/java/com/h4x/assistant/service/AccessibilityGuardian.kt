@@ -57,6 +57,29 @@ object AccessibilityGuardian {
     fun adbGrantCommand(context: Context): String =
         "adb shell pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS"
 
+    fun adbAllowRestrictedCommand(context: Context): String =
+        "adb shell appops set ${context.packageName} ACCESS_RESTRICTED_SETTINGS allow"
+
+    fun adbCombinedCommand(context: Context): String =
+        "${adbAllowRestrictedCommand(context)} && ${adbGrantCommand(context)}"
+
+    @Volatile
+    private var lastAutoHealAttemptMs = 0L
+
+    /**
+     * Fast, throttled recovery attempt used by ScreenInspector / tools right before surfacing
+     * an accessibility_disabled error. Safe to call from any background thread.
+     */
+    fun tryQuickRecover(context: Context): Boolean {
+        if (H4XAccessibilityService.instance != null) return true
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastAutoHealAttemptMs < 3500L) return false
+        lastAutoHealAttemptMs = now
+        val app = context.applicationContext
+        if (!hasSecurePermission(app)) return false
+        return ensureEnabled(app)
+    }
+
     fun onConnected(context: Context) {
         wasEverConnected = true
         notifiedCurrentDrop = false

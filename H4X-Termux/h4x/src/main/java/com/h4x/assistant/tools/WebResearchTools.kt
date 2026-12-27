@@ -113,8 +113,7 @@ class WebResearchTools(private val prefs: H4XPreferences) {
         val q = query.trim()
         if (q.isEmpty()) return fail("invalid_arg", "Query is required.")
 
-        val apiKey = prefs.getApiKey()
-        if (!apiKey.isNullOrBlank()) {
+        for (apiKey in prefs.getActiveApiKeys()) {
             val grounded = queryGeminiSearch(apiKey, q)
             if (grounded != null) {
                 return JsonObject().apply {

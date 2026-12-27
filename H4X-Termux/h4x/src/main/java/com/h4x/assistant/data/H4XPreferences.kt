@@ -36,10 +36,22 @@ class H4XPreferences(context: Context) {
     private val prefs: SharedPreferences =
         appContext.getSharedPreferences(SETTINGS_PREFS_NAME, Context.MODE_PRIVATE)
 
-    private val _maskedApiKeyFlow = MutableStateFlow(computeMaskedKey())
+    private val _maskedApiKeyFlow = MutableStateFlow(computeMaskedKeySummary())
     val maskedApiKeyFlow: StateFlow<String> = _maskedApiKeyFlow.asStateFlow()
 
-    private val _hasApiKeyFlow = MutableStateFlow(!getApiKey().isNullOrBlank())
+    private val _maskedApiKey1Flow = MutableStateFlow(maskKey(getApiKey1()))
+    val maskedApiKey1Flow: StateFlow<String> = _maskedApiKey1Flow.asStateFlow()
+
+    private val _maskedApiKey2Flow = MutableStateFlow(maskKey(getApiKey2()))
+    val maskedApiKey2Flow: StateFlow<String> = _maskedApiKey2Flow.asStateFlow()
+
+    private val _apiKey1EnabledFlow = MutableStateFlow(isApiKey1Enabled())
+    val apiKey1EnabledFlow: StateFlow<Boolean> = _apiKey1EnabledFlow.asStateFlow()
+
+    private val _apiKey2EnabledFlow = MutableStateFlow(isApiKey2Enabled())
+    val apiKey2EnabledFlow: StateFlow<Boolean> = _apiKey2EnabledFlow.asStateFlow()
+
+    private val _hasApiKeyFlow = MutableStateFlow(getActiveApiKeys().isNotEmpty())
     val hasApiKeyFlow: StateFlow<Boolean> = _hasApiKeyFlow.asStateFlow()
 
     private val _voiceFlow = MutableStateFlow(getVoice())
@@ -84,17 +96,51 @@ class H4XPreferences(context: Context) {
     private val _useCursiveFontFlow: MutableStateFlow<Boolean> = getSharedCursiveFlow(prefs)
     val useCursiveFontFlow: StateFlow<Boolean> = _useCursiveFontFlow.asStateFlow()
 
-    fun getApiKey(): String? = runCatching {
+    /** Returns all currently enabled non-blank Gemini API keys in priority order (Key 1, Key 2). */
+    fun getActiveApiKeys(): List<String> {
+        val list = ArrayList<String>(2)
+        if (isApiKey1Enabled()) getApiKey1()?.let { list.add(it) }
+        if (isApiKey2Enabled()) getApiKey2()?.let { list.add(it) }
+        return list
+    }
+
+    /** Returns the active Gemini API key (respecting both Key 1 & Key 2 ON/OFF switches). */
+    fun getApiKey(): String? = getActiveApiKeys().firstOrNull()
+
+    fun getApiKey1(): String? = runCatching {
         securePrefs.getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
     }.getOrElse {
         appContext.getSharedPreferences(SECURE_FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_API_KEY, null)?.trim()?.ifBlank { null }
     }
 
-    fun setApiKey(rawKey: String) {
+    fun getApiKey2(): String? = runCatching {
+        securePrefs.getString(KEY_API_KEY_2, null)?.trim()?.ifBlank { null }
+    }.getOrElse {
+        appContext.getSharedPreferences(SECURE_FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_API_KEY_2, null)?.trim()?.ifBlank { null }
+    }
+
+    fun isApiKey1Enabled(): Boolean = prefs.getBoolean(KEY_API_KEY_1_ENABLED, true)
+
+    fun setApiKey1Enabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_API_KEY_1_ENABLED, enabled).apply()
+        refreshKeyFlows()
+    }
+
+    fun isApiKey2Enabled(): Boolean = prefs.getBoolean(KEY_API_KEY_2_ENABLED, true)
+
+    fun setApiKey2Enabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_API_KEY_2_ENABLED, enabled).apply()
+        refreshKeyFlows()
+    }
+
+    fun setApiKey(rawKey: String) = setApiKey1(rawKey)
+
+    fun setApiKey1(rawKey: String) {
         val cleaned = rawKey.trim()
         if (cleaned.isEmpty()) {
-            clearApiKey()
+            clearApiKey1()
             return
         }
         runCatching {
@@ -106,11 +152,37 @@ class H4XPreferences(context: Context) {
         refreshKeyFlows()
     }
 
-    fun clearApiKey() {
+    fun setApiKey2(rawKey: String) {
+        val cleaned = rawKey.trim()
+        if (cleaned.isEmpty()) {
+            clearApiKey2()
+            return
+        }
+        runCatching {
+            securePrefs.edit().putString(KEY_API_KEY_2, cleaned).apply()
+        }.onFailure {
+            appContext.getSharedPreferences(SECURE_FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(KEY_API_KEY_2, cleaned).apply()
+        }
+        refreshKeyFlows()
+    }
+
+    fun clearApiKey() = clearApiKey1()
+
+    fun clearApiKey1() {
         runCatching { securePrefs.edit().remove(KEY_API_KEY).apply() }
         runCatching {
             appContext.getSharedPreferences(SECURE_FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
                 .edit().remove(KEY_API_KEY).apply()
+        }
+        refreshKeyFlows()
+    }
+
+    fun clearApiKey2() {
+        runCatching { securePrefs.edit().remove(KEY_API_KEY_2).apply() }
+        runCatching {
+            appContext.getSharedPreferences(SECURE_FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().remove(KEY_API_KEY_2).apply()
         }
         refreshKeyFlows()
     }
@@ -401,16 +473,30 @@ class H4XPreferences(context: Context) {
     }
 
     private fun refreshKeyFlows() {
-        _maskedApiKeyFlow.value = computeMaskedKey()
-        _hasApiKeyFlow.value = !getApiKey().isNullOrBlank()
+        _maskedApiKey1Flow.value = maskKey(getApiKey1())
+        _maskedApiKey2Flow.value = maskKey(getApiKey2())
+        _apiKey1EnabledFlow.value = isApiKey1Enabled()
+        _apiKey2EnabledFlow.value = isApiKey2Enabled()
+        _maskedApiKeyFlow.value = computeMaskedKeySummary()
+        _hasApiKeyFlow.value = getActiveApiKeys().isNotEmpty()
     }
 
-    private fun computeMaskedKey(): String {
-        val key = getApiKey() ?: return "not set"
-        return if (key.length <= 4) {
-            "........"
-        } else {
-            "........" + key.takeLast(4)
+    private fun maskKey(key: String?): String {
+        if (key.isNullOrBlank()) return "not set"
+        return if (key.length <= 4) "••••" else "••••" + key.takeLast(4)
+    }
+
+    private fun computeMaskedKeySummary(): String {
+        val k1 = getApiKey1()
+        val k2 = getApiKey2()
+        val e1 = isApiKey1Enabled() && !k1.isNullOrBlank()
+        val e2 = isApiKey2Enabled() && !k2.isNullOrBlank()
+        return when {
+            e1 && e2 -> "K1 + K2 ON"
+            e1 -> "K1 " + maskKey(k1)
+            e2 -> "K2 " + maskKey(k2)
+            !k1.isNullOrBlank() || !k2.isNullOrBlank() -> "all OFF"
+            else -> "not set"
         }
     }
 
@@ -419,6 +505,9 @@ class H4XPreferences(context: Context) {
         private const val SECURE_FALLBACK_PREFS_NAME = "h4x_secure_fallback"
         private const val SETTINGS_PREFS_NAME = "h4x_settings"
         private const val KEY_API_KEY = "gemini_api_key"
+        private const val KEY_API_KEY_2 = "gemini_api_key_2"
+        private const val KEY_API_KEY_1_ENABLED = "gemini_api_key_1_enabled"
+        private const val KEY_API_KEY_2_ENABLED = "gemini_api_key_2_enabled"
         private const val KEY_CALL_BACKEND_TOKEN = "call_backend_token"
         private const val KEY_VOICE = "selected_voice"
         private const val KEY_LAST_FEMALE_VOICE = "last_female_voice"

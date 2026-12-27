@@ -53,6 +53,12 @@ import com.h4x.assistant.ui.theme.LocalH4XPalette
 @Composable
 fun SettingsScreen(
     maskedApiKey: String,
+    maskedApiKey1: String = maskedApiKey,
+    maskedApiKey2: String = "not set",
+    apiKey1Enabled: Boolean = true,
+    apiKey2Enabled: Boolean = true,
+    onToggleApiKey1: (Boolean) -> Unit = {},
+    onToggleApiKey2: (Boolean) -> Unit = {},
     userName: String,
     selectedVoice: String,
     wakeWordEnabled: Boolean,
@@ -207,12 +213,20 @@ fun SettingsScreen(
 
             // SECTION 1: CORE & AI
             SettingsSectionHeader(title = "Core & AI Engine", accent = palette.accentCyan)
-            SettingsActionRow(
-                label = "API Key",
-                subtitle = "Gemini Live & image generation",
-                value = maskedApiKey,
+            ApiKeySettingsRow(
+                label = "API Key 1 (Primary)",
+                masked = maskedApiKey1,
+                enabled = apiKey1Enabled,
                 accent = palette.accentCyan,
-                icon = { H4XIcons.Key(palette.accentCyan, 16.dp) },
+                onToggleEnabled = onToggleApiKey1,
+                onClick = onOpenApiKey
+            )
+            ApiKeySettingsRow(
+                label = "API Key 2 (Backup)",
+                masked = maskedApiKey2,
+                enabled = apiKey2Enabled,
+                accent = palette.accentViolet,
+                onToggleEnabled = onToggleApiKey2,
                 onClick = onOpenApiKey
             )
             val engineLabel = when (keepPrefs.getAiEngineMode()) {
@@ -533,6 +547,68 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(22.dp))
         }
+    }
+}
+
+@Composable
+private fun ApiKeySettingsRow(
+    label: String,
+    masked: String,
+    enabled: Boolean,
+    accent: Color,
+    onToggleEnabled: (Boolean) -> Unit,
+    onClick: () -> Unit
+) {
+    val palette = LocalH4XPalette.current
+    val hasKey = masked.isNotBlank() && !masked.contains("not set", ignoreCase = true)
+    val subtitle = when {
+        !hasKey -> "Tap to add key"
+        enabled -> "$masked · Active"
+        else -> "$masked · Off"
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            H4XIcons.Key(if (enabled && hasKey) palette.success else accent, 16.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    style = H4XTypography.bodyMedium,
+                    color = palette.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = H4XTypography.captionMono,
+                    color = when {
+                        enabled && hasKey -> palette.success.copy(alpha = 0.92f)
+                        hasKey -> palette.warning.copy(alpha = 0.9f)
+                        else -> palette.secondary.copy(alpha = 0.78f)
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        MonochromeSwitch(
+            checked = enabled,
+            onCheckedChange = onToggleEnabled
+        )
     }
 }
 

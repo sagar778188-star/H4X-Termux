@@ -80,12 +80,25 @@ class FreeFireGameEngine(private val context: Context) {
     }
 
     fun start(style: String = "calm", launchGame: Boolean = true): JsonObject {
-        val service = H4XAccessibilityService.instance
-            ?: return JsonObject().apply {
+        val service = H4XAccessibilityService.instance ?: run {
+            com.h4x.assistant.service.AccessibilityGuardian.tryQuickRecover(context)
+            H4XAccessibilityService.instance
+        } ?: run {
+            val diag = H4XAccessibilityService.diagnose(context)
+            val hint = when {
+                !diag.isMasterEnabled && diag.isListedInSettings ->
+                    "System Accessibility master switch is OFF. Open Settings -> Accessibility and turn it ON."
+                diag.isListedInSettings || diag.isReportedBySystem ->
+                    "Sara Accessibility was suspended by Android. Toggle Sara OFF and back ON in Settings -> Accessibility (or tap Phone Control in Sara Settings)."
+                else ->
+                    "Enable Sara Accessibility in Settings -> Phone Control first. On Android 13-15 APKs: App Info -> 3 dots -> Allow restricted settings."
+            }
+            return JsonObject().apply {
                 addProperty("ok", false)
                 addProperty("error", "accessibility_disabled")
-                addProperty("hint", "Enable Sara Accessibility in Settings -> Phone Control first.")
+                addProperty("hint", hint)
             }
+        }
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return JsonObject().apply {
