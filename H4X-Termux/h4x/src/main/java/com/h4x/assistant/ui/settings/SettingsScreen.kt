@@ -58,6 +58,7 @@ fun SettingsScreen(
     wakeWordEnabled: Boolean,
     floatingOverlayEnabled: Boolean,
     isDarkTheme: Boolean,
+    useCursiveFont: Boolean = false,
     onBack: () -> Unit,
     onOpenApiKey: () -> Unit,
     onOpenNameEntry: () -> Unit,
@@ -66,6 +67,7 @@ fun SettingsScreen(
     onToggleWakeWord: (Boolean) -> Unit,
     onToggleFloatingOverlay: (Boolean) -> Unit,
     onToggleTheme: (Boolean) -> Unit,
+    onToggleFontStyle: (Boolean) -> Unit = {},
     onOpenPhoneControlExplainer: () -> Unit,
     onOpenTermuxSetup: () -> Unit,
     onOpenAccounts: () -> Unit = {},
@@ -495,14 +497,38 @@ fun SettingsScreen(
                 onClick = { onToggleTheme(!isDarkTheme) }
             )
 
-            val useCursive by keepPrefs.useCursiveFontFlow.collectAsState()
             SettingsActionRow(
                 label = "Font Style",
                 subtitle = "Normal clean text or stylish Cursive",
-                value = if (useCursive) "Cursive" else "Normal",
+                value = if (useCursiveFont) "Cursive" else "Normal",
                 accent = palette.accentCyan,
                 icon = { H4XIcons.Note(palette.accentCyan, 16.dp) },
-                onClick = { keepPrefs.setCursiveFontEnabled(!useCursive) }
+                onClick = { onToggleFontStyle(!useCursiveFont) }
+            )
+
+            val licenseState by com.h4x.assistant.license.LicenseManager.state.collectAsState()
+            val licenseLabel = remember(licenseState) {
+                com.h4x.assistant.license.LicenseManager.statusSummary()
+            }
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            SettingsActionRow(
+                label = "Access / Pro Status",
+                subtitle = if (com.h4x.assistant.license.LicenseManager.deviceId.isNotEmpty()) {
+                    "ID: ${com.h4x.assistant.license.LicenseManager.deviceId.take(12)} (tap to copy & refresh)"
+                } else {
+                    "Connect google-services.json for live admin lock"
+                },
+                value = licenseLabel,
+                accent = palette.success,
+                icon = { H4XIcons.Shield(palette.success, 16.dp) },
+                onClick = {
+                    val id = com.h4x.assistant.license.LicenseManager.deviceId
+                    if (id.isNotEmpty()) {
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(id))
+                        android.widget.Toast.makeText(context, "Device ID copied", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    com.h4x.assistant.license.LicenseManager.retry()
+                }
             )
 
             Spacer(modifier = Modifier.height(22.dp))

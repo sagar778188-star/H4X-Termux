@@ -2,6 +2,7 @@ package com.h4x.assistant.ui.theme
 
 import android.app.Activity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -9,6 +10,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -88,8 +90,8 @@ object H4XTypography {
     /** Default is false (clean normal sans-serif). Users can toggle Cursive in Settings anytime. */
     var useCursive by mutableStateOf(false)
 
-    private val activeFamily: FontFamily
-        get() = if (useCursive) FontFamily.Cursive else FontFamily.Default
+    val activeFamily: FontFamily
+        get() = if (useCursive) FontFamily.Cursive else FontFamily.SansSerif
 
     val bodyLight: TextStyle
         get() = if (useCursive) {
@@ -197,6 +199,28 @@ object H4XTypography {
         }
 }
 
+private fun buildMaterialTypography(useCursive: Boolean): Typography {
+    val family = if (useCursive) FontFamily.Cursive else FontFamily.SansSerif
+    val base = Typography()
+    return Typography(
+        displayLarge = base.displayLarge.copy(fontFamily = family),
+        displayMedium = base.displayMedium.copy(fontFamily = family),
+        displaySmall = base.displaySmall.copy(fontFamily = family),
+        headlineLarge = base.headlineLarge.copy(fontFamily = family),
+        headlineMedium = base.headlineMedium.copy(fontFamily = family),
+        headlineSmall = base.headlineSmall.copy(fontFamily = family),
+        titleLarge = base.titleLarge.copy(fontFamily = family),
+        titleMedium = base.titleMedium.copy(fontFamily = family),
+        titleSmall = base.titleSmall.copy(fontFamily = family),
+        bodyLarge = base.bodyLarge.copy(fontFamily = family),
+        bodyMedium = base.bodyMedium.copy(fontFamily = family),
+        bodySmall = base.bodySmall.copy(fontFamily = family),
+        labelLarge = base.labelLarge.copy(fontFamily = family),
+        labelMedium = base.labelMedium.copy(fontFamily = family),
+        labelSmall = base.labelSmall.copy(fontFamily = family)
+    )
+}
+
 @Composable
 fun H4XTheme(
     isDark: Boolean,
@@ -248,10 +272,17 @@ fun H4XTheme(
         )
     }
 
+    val materialTypography = buildMaterialTypography(useCursive)
+
     CompositionLocalProvider(LocalH4XPalette provides palette) {
         MaterialTheme(
             colorScheme = materialColors,
-            content = content
-        )
+            typography = materialTypography
+        ) {
+            // Re-key on font style change so every screen & cached TextStyle updates instantly.
+            key(useCursive) {
+                content()
+            }
+        }
     }
 }

@@ -81,7 +81,7 @@ class H4XPreferences(context: Context) {
     private val _autoLearnEnabledFlow = MutableStateFlow(isAutoLearnEnabled())
     val autoLearnEnabledFlow: StateFlow<Boolean> = _autoLearnEnabledFlow.asStateFlow()
 
-    private val _useCursiveFontFlow = MutableStateFlow(isCursiveFontEnabled())
+    private val _useCursiveFontFlow: MutableStateFlow<Boolean> = getSharedCursiveFlow(prefs)
     val useCursiveFontFlow: StateFlow<Boolean> = _useCursiveFontFlow.asStateFlow()
 
     fun getApiKey(): String? = runCatching {
@@ -440,5 +440,15 @@ class H4XPreferences(context: Context) {
         private const val KEY_AUTO_LEARN = "auto_learn_enabled"
         private const val KEY_CURSIVE_FONT = "use_cursive_font"
         const val DEFAULT_LOCAL_MODEL_PATH = "/data/data/com.termux/files/home/models/qwen2.5-coder-1.5b-instruct-q5_0.gguf"
+
+        @Volatile
+        private var sharedCursiveFlow: MutableStateFlow<Boolean>? = null
+
+        private fun getSharedCursiveFlow(prefs: SharedPreferences): MutableStateFlow<Boolean> {
+            return sharedCursiveFlow ?: synchronized(this) {
+                sharedCursiveFlow ?: MutableStateFlow(prefs.getBoolean(KEY_CURSIVE_FONT, false))
+                    .also { sharedCursiveFlow = it }
+            }
+        }
     }
 }

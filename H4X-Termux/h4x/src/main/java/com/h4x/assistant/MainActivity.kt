@@ -207,6 +207,7 @@ class MainActivity : ComponentActivity() {
                                 wakeWordEnabled = wakeWordEnabled,
                                 floatingOverlayEnabled = floatingOverlayEnabled,
                                 isDarkTheme = isDarkTheme,
+                                useCursiveFont = useCursiveFont,
                                 onBack = { route = Route.HOME },
                                 onOpenApiKey = { route = Route.API_KEY },
                                 onOpenNameEntry = { route = Route.NAME_ENTRY },
@@ -227,6 +228,9 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onToggleTheme = { dark ->
                                     controller.prefs.setDarkTheme(dark)
+                                },
+                                onToggleFontStyle = { cursive ->
+                                    controller.prefs.setCursiveFontEnabled(cursive)
                                 },
                                 onOpenPhoneControlExplainer = {
                                     route = Route.ACCESSIBILITY_EXPLAINER
