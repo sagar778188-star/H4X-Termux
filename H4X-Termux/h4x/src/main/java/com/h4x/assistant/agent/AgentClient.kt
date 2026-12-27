@@ -130,7 +130,7 @@ class AgentClient(context: Context, private val prefs: H4XPreferences) {
     // ---------------- Gemini ----------------
     private fun runGemini(task: String, sink: (String) -> Unit) {
         val model = prefs.getAgentModel(AgentProviders.GEMINI) ?: AgentProviders.defaultModel(AgentProviders.GEMINI)
-        val apiKey = prefs.getApiKey()
+        val activeKeys = prefs.getActiveApiKeys()
         val account = AccountStore.get(appContext).active()
         val bearer = account?.let { GoogleAuth.freshAccessToken(appContext, it) }
 
@@ -142,7 +142,7 @@ class AgentClient(context: Context, private val prefs: H4XPreferences) {
         val base = "${H4XConstants.GEMINI_REST_BASE}/$model:streamGenerateContent?alt=sse"
         var lastError: String? = null
 
-        if (!apiKey.isNullOrBlank()) {
+        for (apiKey in activeKeys) {
             val req = Request.Builder().url("$base&key=$apiKey").post(body).build()
             val err = stream(req, sink) { data -> geminiText(data) }
             if (err == null) return

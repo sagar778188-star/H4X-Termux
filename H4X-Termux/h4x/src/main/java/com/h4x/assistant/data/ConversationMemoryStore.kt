@@ -286,22 +286,45 @@ class ConversationMemoryStore private constructor(context: Context) {
 
     fun recall(query: String): String {
         val q = query.trim().lowercase()
-        val matchedFacts = if (q.isBlank()) {
-            _facts.value.take(16)
+        val qTokens = q.split(Regex("""[^a-z0-9\u0900-\u097F]+""")).filter { it.length >= 2 }.toSet()
+        val matchedFacts = if (qTokens.isEmpty()) {
+            _facts.value.take(28)
         } else {
-            _facts.value.filter {
-                it.fact.lowercase().contains(q) || it.category.lowercase().contains(q)
-            }.ifEmpty { _facts.value.take(10) }
+            _facts.value.map { item ->
+                val text = "${item.category} ${item.fact}".lowercase()
+                val score = qTokens.count { text.contains(it) } * 3 + if (text.contains(q)) 5 else 0
+                score to item
+            }.filter { it.first > 0 }
+                .sortedByDescending { it.first }
+                .take(24)
+                .map { it.second }
+                .ifEmpty { _facts.value.take(16) }
         }
-        val matchedTurns = if (q.isBlank()) {
-            _turns.value.takeLast(14)
+        val matchedTurns = if (qTokens.isEmpty()) {
+            _turns.value.takeLast(24)
         } else {
-            _turns.value.filter { it.text.lowercase().contains(q) }.ifEmpty { _turns.value.takeLast(10) }
+            _turns.value.map { t ->
+                val lower = t.text.lowercase()
+                val score = qTokens.count { lower.contains(it) } * 2 + if (lower.contains(q)) 4 else 0
+                score to t
+            }.filter { it.first > 0 }
+                .sortedByDescending { it.first }
+                .take(20)
+                .map { it.second }
+                .ifEmpty { _turns.value.takeLast(14) }
         }
+        val taughtMatches = runCatching {
+            AdaptiveLearningStore.get(appContext).searchKnowledge(q, limit = 10)
+        }.getOrDefault(emptyList())
+
         return buildString {
             if (rollingSummary.isNotBlank()) {
                 appendLine("Earlier conversation summary:")
                 appendLine(rollingSummary)
+            }
+            if (taughtMatches.isNotEmpty()) {
+                appendLine("Self-learned rules & owner feedback:")
+                taughtMatches.forEach { appendLine("- $it") }
             }
             if (matchedFacts.isNotEmpty()) {
                 appendLine("Saved facts:")
@@ -322,7 +345,7 @@ class ConversationMemoryStore private constructor(context: Context) {
 
     @Synchronized
     fun persistUiChat(items: List<PersistedChatItem>) {
-        val trimmed = items.takeLast(120)
+        val trimmed = items.takeLast(240)
         atomicWrite(uiChatFile, gson.toJson(trimmed))
     }
 
@@ -359,8 +382,8 @@ class ConversationMemoryStore private constructor(context: Context) {
     }
 
     fun buildPromptMemoryBlock(): String {
-        val f = _facts.value.take(45)
-        val t = _turns.value.takeLast(40)
+        val f = _facts.value.take(80)
+        val t = _turns.value.takeLast(60)
         val sum = rollingSummary
         if (f.isEmpty() && t.isEmpty() && sum.isBlank()) return ""
         val fmt = SimpleDateFormat("dd MMM HH:mm", Locale.US)
@@ -383,12 +406,12 @@ class ConversationMemoryStore private constructor(context: Context) {
     }
 
     companion object {
-        private const val MAX_FACTS = 160
-        private const val MAX_TURNS = 240
-        private const val MAX_TURN_CHARS = 600
-        private const val MAX_SUMMARY_CHARS = 1800
-        private const val SUMMARY_EVERY_TURNS = 12
-        private const val RESUME_HANDLE_TTL_MS = 95L * 60L * 1000L // 95 min safe TTL
+        private const val MAX_FACTS = 400
+        private const val MAX_TURNS = 500
+        private const val MAX_TURN_CHARS = 1200
+        private const val MAX_SUMMARY_CHARS = 3600
+        private const val SUMMARY_EVERY_TURNS = 10
+        private const val RESUME_HANDLE_TTL_MS = 180L * 60L * 1000L // 3 hr safe TTL
         private const val KEY_TOTAL_TURNS = "total_turns_recorded"
         private const val KEY_LAST_SUMMARIZED_AT = "last_summarized_at"
 

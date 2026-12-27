@@ -44,7 +44,7 @@ dependencies {
 
     implementation platform("com.google.firebase:firebase-bom:33.7.0")
     implementation "com.google.firebase:firebase-auth"
-    implementation "com.google.firebase:firebase-firestore"
+    implementation "com.google.firebase:firebase-database"
 
     implementation "com.alphacephei:vosk-android:0.3.75@aar"
     implementation "net.java.dev.jna:jna:5.18.1@aar"
