@@ -168,7 +168,6 @@ object LicenseManager {
                 .setProjectId(projectId)
                 .setApiKey(apiKey)
                 .setApplicationId(appId)
-                .setAuthDomain("$projectId.firebaseapp.com")
                 .build()
             FirebaseApp.initializeApp(ctx, opts) != null
         }.getOrDefault(false)

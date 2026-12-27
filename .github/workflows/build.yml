@@ -27,7 +27,12 @@ jobs:
         run: chmod +x H4X-Termux/gradlew
 
       - name: Build User & Admin Debug APKs
-        run: cd H4X-Termux && ./gradlew :app:assembleDebug :admin-app:assembleDebug --no-daemon
+        run: |
+          set -o pipefail
+          cd H4X-Termux && ./gradlew :app:assembleDebug :admin-app:assembleDebug --no-daemon 2>&1 | tee /tmp/gradle-build.log || {
+            echo "::error::$(grep -E '^e: |FAILURE:|What went wrong:|> ' /tmp/gradle-build.log | head -n 30 | tr '\n' ' ')"
+            exit 1
+          }
 
       - name: Upload Universal User APK
         uses: actions/upload-artifact@v4
