@@ -62,7 +62,7 @@ class ScreenInspector(private val context: Context) {
     private var lastSnapshot: ScreenSnapshot? = null
 
     fun inspect(onScreenshot: ((ByteArray) -> Unit)? = null): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val snap = runOnServiceThread(service) { captureSnapshot(service) }
@@ -90,7 +90,7 @@ class ScreenInspector(private val context: Context) {
         userConfirmed: Boolean,
         onScreenshot: ((ByteArray) -> Unit)? = null
     ): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val current = runOnServiceThread(service) { captureSnapshot(service) }
@@ -133,7 +133,7 @@ class ScreenInspector(private val context: Context) {
         durationMs: Long,
         onScreenshot: ((ByteArray) -> Unit)? = null
     ): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val current = runOnServiceThread(service) { captureSnapshot(service) }
@@ -296,7 +296,7 @@ class ScreenInspector(private val context: Context) {
     }
 
     fun tap(number: Int, label: String, mode: String, userConfirmed: Boolean): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val current = runOnServiceThread(service) { captureSnapshot(service) }
@@ -343,7 +343,7 @@ class ScreenInspector(private val context: Context) {
         clearFirst: Boolean,
         onScreenshot: ((ByteArray) -> Unit)? = null
     ): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val current = runOnServiceThread(service) { captureSnapshot(service) }
@@ -385,7 +385,7 @@ class ScreenInspector(private val context: Context) {
     }
 
     fun scroll(direction: String, amount: String): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val pre = runOnServiceThread(service) { captureSnapshot(service) }
@@ -407,7 +407,7 @@ class ScreenInspector(private val context: Context) {
     }
 
     fun pressKey(key: String): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val pre = runOnServiceThread(service) { captureSnapshot(service) }
@@ -439,7 +439,7 @@ class ScreenInspector(private val context: Context) {
     }
 
     fun waitAndInspect(ms: Long): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val prevSig = lastSnapshot?.signature.orEmpty()
@@ -464,7 +464,7 @@ class ScreenInspector(private val context: Context) {
     }
 
     fun termuxSendAndRead(command: String, submit: Boolean, waitMs: Long): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val cmd = command.trim()
@@ -560,7 +560,7 @@ class ScreenInspector(private val context: Context) {
         isCancelled: () -> Boolean,
         onScreenshot: ((ByteArray) -> Unit)? = null
     ): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val message = text.trim()
@@ -1368,11 +1368,23 @@ class ScreenInspector(private val context: Context) {
         return externalTop ?: activeRoot ?: appWindows.firstOrNull()?.root
     }
 
+    private fun requireService(): H4XAccessibilityService? {
+        H4XAccessibilityService.instance?.let { return it }
+        if (com.h4x.assistant.service.AccessibilityGuardian.tryQuickRecover(context)) {
+            return H4XAccessibilityService.instance
+        }
+        return null
+    }
+
     private fun accessibilityDisabledJson(): JsonObject {
-        val msg = if (H4XAccessibilityService.isEnabled(context)) {
-            "Phone control (Accessibility) was temporarily disconnected by Android/Realme. Toggle H4X off and back on in Settings -> Accessibility."
-        } else {
-            "Phone control (Accessibility) is OFF. Ask the user to enable H4X in Settings -> phone control."
+        val diag = H4XAccessibilityService.diagnose(context)
+        val msg = when {
+            !diag.isMasterEnabled && diag.isListedInSettings ->
+                "System Accessibility master switch is OFF. Open Android Settings -> Accessibility and turn it ON."
+            diag.isListedInSettings || diag.isReportedBySystem ->
+                "Phone control (Sara Accessibility) was temporarily disconnected by Android/OEM battery manager. Toggle Sara off and back on in Settings -> Accessibility, or open Sara Settings -> Phone Control for auto-heal."
+            else ->
+                "Phone control (Sara Accessibility) is OFF. Ask the user to enable Sara in Settings -> Phone Control. On Android 13-15 sideloaded APKs, first tap App Info -> 3 dots -> Allow restricted settings."
         }
         return errorJson("accessibility_disabled", msg)
     }

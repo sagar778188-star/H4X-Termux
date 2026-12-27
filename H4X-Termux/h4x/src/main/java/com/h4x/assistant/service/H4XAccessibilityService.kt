@@ -1,6 +1,7 @@
 package com.h4x.assistant.service
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -8,6 +9,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityManager
 
 /**
  * Accessibility service backing ScreenInspector and screen-control tools on a dedicated HandlerThread.
@@ -77,6 +79,16 @@ class H4XAccessibilityService : AccessibilityService() {
 
     fun getInspectorHandler(): Handler? = serviceHandler
 
+    data class Diagnostics(
+        val isBound: Boolean,
+        val isListedInSettings: Boolean,
+        val isMasterEnabled: Boolean,
+        val isReportedBySystem: Boolean
+    ) {
+        val isFullyActive: Boolean get() = isBound && isMasterEnabled
+        val isSuspended: Boolean get() = !isBound && (isListedInSettings || isReportedBySystem)
+    }
+
     companion object {
         @Volatile
         var instance: H4XAccessibilityService? = null
@@ -90,18 +102,42 @@ class H4XAccessibilityService : AccessibilityService() {
         var currentForegroundPackage: String = ""
             private set
 
-        fun isEnabled(context: Context): Boolean {
-            if (instance != null) return true
+        fun diagnose(context: Context): Diagnostics {
             val comp = ComponentName(context, H4XAccessibilityService::class.java)
             val full = comp.flattenToString()
             val short = comp.flattenToShortString()
-            val enabledServices = Settings.Secure.getString(
-                context.contentResolver,
-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-            ) ?: return false
-            return enabledServices.split(':').any { entry ->
+            val bound = instance != null
+            val masterOn = runCatching {
+                Settings.Secure.getInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
+            }.getOrDefault(false)
+            val enabledServices = runCatching {
+                Settings.Secure.getString(
+                    context.contentResolver,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                )
+            }.getOrNull().orEmpty()
+            val listed = enabledServices.split(':').any { entry ->
                 entry.equals(full, ignoreCase = true) || entry.equals(short, ignoreCase = true)
             }
+            val reported = runCatching {
+                val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+                val list = am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK).orEmpty()
+                list.any { info ->
+                    val si = info.resolveInfo?.serviceInfo ?: return@any false
+                    si.packageName == context.packageName && si.name == H4XAccessibilityService::class.java.name
+                }
+            }.getOrDefault(false)
+            return Diagnostics(
+                isBound = bound,
+                isListedInSettings = listed,
+                isMasterEnabled = masterOn || reported || bound,
+                isReportedBySystem = reported
+            )
+        }
+
+        fun isEnabled(context: Context): Boolean {
+            val diag = diagnose(context)
+            return diag.isBound || (diag.isMasterEnabled && (diag.isListedInSettings || diag.isReportedBySystem))
         }
     }
 }

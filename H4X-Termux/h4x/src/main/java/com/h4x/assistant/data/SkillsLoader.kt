@@ -5,13 +5,13 @@ import android.os.Environment
 import java.io.File
 
 /**
- * Loads user-editable markdown/text skill files without rebuilding the APK.
- * Reads from both /sdcard/JK/skills/ and the app's external files skills/ directory.
+ * Dynamic user-editable markdown/text skill loader (2x budget in v0.157.0).
+ * Reads and writes custom skills without rebuilding the APK.
  */
 object SkillsLoader {
 
-    private const val MAX_TOTAL_CHARS = 1800
-    private const val MAX_PER_FILE_CHARS = 650
+    private const val MAX_TOTAL_CHARS = 4000
+    private const val MAX_PER_FILE_CHARS = 1400
 
     data class LoadedSkill(
         val name: String,
@@ -50,6 +50,54 @@ object SkillsLoader {
                 chars = f.length().toInt()
             )
         }
+
+    fun readSkill(context: Context, name: String): String {
+        val clean = name.trim().lowercase()
+        val file = listSkillFiles(context).firstOrNull {
+            it.nameWithoutExtension.lowercase() == clean || it.name.lowercase() == clean
+        } ?: return ""
+        return runCatching { file.readText().trim() }.getOrDefault("")
+    }
+
+    fun saveSkill(context: Context, rawName: String, content: String): Result<File> {
+        val safeName = rawName.trim()
+            .lowercase()
+            .replace(Regex("[^a-z0-9_-]+"), "_")
+            .trim('_')
+            .take(40)
+            .ifBlank { "skill_${System.currentTimeMillis()}" }
+        val cleanBody = content.trim()
+        if (cleanBody.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Skill content cannot be empty."))
+        }
+        val fileName = if (safeName.endsWith(".md")) safeName else "$safeName.md"
+
+        // Try external JK/skills first, then fallback app-private skills dir
+        val targets = listOf(
+            File(primarySkillsDir(), fileName),
+            File(fallbackSkillsDir(context.applicationContext), fileName)
+        )
+        for (target in targets) {
+            val wrote = runCatching {
+                target.parentFile?.mkdirs()
+                target.writeText(cleanBody)
+                target.exists() && target.length() > 0L
+            }.getOrDefault(false)
+            if (wrote) return Result.success(target)
+        }
+        return Result.failure(IllegalStateException("Could not write skill file."))
+    }
+
+    fun deleteSkill(context: Context, name: String): Boolean {
+        val clean = name.trim().lowercase()
+        var deleted = false
+        for (file in listSkillFiles(context)) {
+            if (file.nameWithoutExtension.lowercase() == clean || file.name.lowercase() == clean) {
+                if (runCatching { file.delete() }.getOrDefault(false)) deleted = true
+            }
+        }
+        return deleted
+    }
 
     fun buildPromptSkillsBlock(context: Context): String {
         val files = listSkillFiles(context)
