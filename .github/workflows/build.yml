@@ -26,10 +26,15 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x H4X-Termux/gradlew
 
-      - name: Build Debug APK
-        run: cd H4X-Termux && ./gradlew assembleDebug --no-daemon
+      - name: Build Standalone Universal Debug APK (No Admin / No Firebase)
+        run: |
+          set -o pipefail
+          cd H4X-Termux && ./gradlew :app:assembleDebug --no-daemon 2>&1 | tee /tmp/gradle-build.log || {
+            echo "::error::$(grep -E '^e: |FAILURE:|What went wrong:|> ' /tmp/gradle-build.log | head -n 30 | tr '\n' ' ')"
+            exit 1
+          }
 
-      - name: Upload Universal APK
+      - name: Upload Universal User APK
         uses: actions/upload-artifact@v4
         with:
           name: H4X-Termux-debug-universal

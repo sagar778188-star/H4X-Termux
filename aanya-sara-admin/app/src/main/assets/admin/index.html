@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Aanya &amp; Sara Admin</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">S</div>
+        <div>
+          <h1>Aanya &amp; Sara Admin</h1>
+          <div class="conn-pill" id="connPill">
+            <span class="dot" id="connDot"></span>
+            <span id="connText">Connecting…</span>
+          </div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="refreshBtn" title="Refresh" aria-label="Refresh">↻</button>
+        <button class="icon-btn" id="settingsBtn" title="Firebase & Auth Settings" aria-label="Settings">⚙</button>
+      </div>
+    </header>
+
+    <!-- KPI Summary -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <span class="kpi-label">Total</span>
+        <strong class="kpi-val" id="kpiTotal">0</strong>
+      </div>
+      <div class="kpi-card accent-cyan">
+        <span class="kpi-label">Online</span>
+        <strong class="kpi-val" id="kpiOnline">0</strong>
+      </div>
+      <div class="kpi-card accent-green">
+        <span class="kpi-label">Active</span>
+        <strong class="kpi-val" id="kpiActive">0</strong>
+      </div>
+      <div class="kpi-card accent-amber">
+        <span class="kpi-label">Pending</span>
+        <strong class="kpi-val" id="kpiPending">0</strong>
+      </div>
+    </section>
+
+    <!-- Search & Filter -->
+    <section class="controls">
+      <div class="search-wrap">
+        <input type="search" id="searchInput" placeholder="Search name, model, or deviceId…" autocomplete="off" />
+      </div>
+      <div class="filter-row" id="filterRow">
+        <button class="chip active" data-filter="all">All</button>
+        <button class="chip" data-filter="online">Online</button>
+        <button class="chip" data-filter="sara">Sara</button>
+        <button class="chip" data-filter="pending">Pending</button>
+        <button class="chip" data-filter="active">Active</button>
+        <button class="chip" data-filter="expired">Expired</button>
+        <button class="chip" data-filter="blocked">Blocked</button>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:8px;">
+        <button class="btn danger" type="button" id="blockAllBtn" style="flex:1;padding:9px 10px;font-size:12px;">Block All Users</button>
+        <button class="btn success" type="button" id="unlockAllBtn" style="flex:1;padding:9px 10px;font-size:12px;">Unlock All Users</button>
+        <button class="btn ghost" type="button" id="copyRulesBtn" style="padding:9px 10px;font-size:12px;">Rules</button>
+      </div>
+    </section>
+
+    <!-- Error / Auth Banner -->
+    <div class="banner hidden" id="alertBanner">
+      <div class="banner-text" id="alertBannerText"></div>
+      <button class="btn-sm" id="alertBannerBtn">Open Settings</button>
+    </div>
+
+    <!-- Device List -->
+    <main class="device-list" id="deviceList">
+      <div class="empty-state">Loading devices from Firebase…</div>
+    </main>
+  </div>
+
+  <!-- Device Control Modal -->
+  <div class="modal-backdrop hidden" id="deviceModal">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <div>
+          <h2 id="mTitle">Device Control</h2>
+          <p class="mono sub-id" id="mDeviceId"></p>
+        </div>
+        <button class="icon-btn" id="mCloseBtn">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="meta-grid" id="mMetaGrid"></div>
+
+        <div class="field">
+          <label for="mUserName">User Name</label>
+          <input type="text" id="mUserName" placeholder="e.g. Rahul, Priya…" />
+        </div>
+
+        <div class="field">
+          <label>Quick Recharge / Extend Plan</label>
+          <div class="preset-grid">
+            <button class="preset-btn" data-days="1">+1 Day</button>
+            <button class="preset-btn" data-days="7">+7 Days</button>
+            <button class="preset-btn" data-days="30">+30 Days</button>
+            <button class="preset-btn" data-days="90">+90 Days</button>
+            <button class="preset-btn" data-days="365">+1 Year</button>
+            <button class="preset-btn vip" data-lifetime="1">Lifetime</button>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:6px;">
+            <input type="number" id="mCustomDays" min="1" placeholder="Custom days (e.g. 15)" style="flex:1;" />
+            <button class="btn primary" type="button" id="mApplyDaysBtn">Set Days</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="mExpiryInput">Custom Expiry Date &amp; Time</label>
+          <input type="datetime-local" id="mExpiryInput" />
+        </div>
+
+        <div class="field">
+          <label for="mCustomMsg">Lock / Expiry Message</label>
+          <textarea id="mCustomMsg" rows="2" placeholder="Your Aanya Recharge/Plan has expired. Contact Sagar to renew."></textarea>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <strong>License Active</strong>
+            <div class="hint">Disable to immediately lock Aanya on this device</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="mActiveToggle" />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button class="btn danger" id="mDeleteBtn">Delete</button>
+        <div class="foot-right">
+          <button class="btn ghost" id="mCancelBtn">Cancel</button>
+          <button class="btn primary" id="mSaveBtn">Save Changes</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings / Auth Modal -->
+  <div class="modal-backdrop hidden" id="settingsModal">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <div>
+          <h2>Firebase &amp; Auth</h2>
+          <p class="sub-id">Configure RTDB connection &amp; admin login</p>
+        </div>
+        <button class="icon-btn" id="sCloseBtn">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="field">
+          <label for="sDbUrl">Firebase Database URL</label>
+          <input type="url" id="sDbUrl" placeholder="https://aianaya-default-rtdb.firebaseio.com" />
+        </div>
+
+        <div class="field">
+          <label for="sApiKey">Firebase Web API Key</label>
+          <input type="text" id="sApiKey" placeholder="AIzaSy..." />
+        </div>
+
+        <div class="field">
+          <label for="sAuthMode">Authentication Mode</label>
+          <select id="sAuthMode">
+            <option value="auto">Auto (Open RTDB / Anonymous Auth)</option>
+            <option value="email">Firebase Email &amp; Password Login</option>
+            <option value="token">Database Secret / Custom Auth Token</option>
+          </select>
+        </div>
+
+        <div id="sEmailBox" class="auth-subbox hidden">
+          <div class="field">
+            <label for="sEmail">Admin Email</label>
+            <input type="email" id="sEmail" placeholder="admin@example.com" />
+          </div>
+          <div class="field">
+            <label for="sPassword">Admin Password</label>
+            <input type="password" id="sPassword" placeholder="••••••••" />
+          </div>
+          <div class="auth-status" id="sAuthStatus"></div>
+        </div>
+
+        <div id="sTokenBox" class="auth-subbox hidden">
+          <div class="field">
+            <label for="sSecretToken">Database Secret or ID Token</label>
+            <input type="password" id="sSecretToken" placeholder="Paste Firebase secret or auth token" />
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="sDefaultMsg">Default Lock Message</label>
+          <input type="text" id="sDefaultMsg" />
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button class="btn ghost" id="sResetBtn">Reset Defaults</button>
+        <div class="foot-right">
+          <button class="btn primary" id="sSaveBtn">Save &amp; Connect</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirm Delete Modal -->
+  <div class="modal-backdrop hidden" id="confirmModal">
+    <div class="modal-sheet compact">
+      <div class="modal-head">
+        <h2>Delete Device?</h2>
+        <button class="icon-btn" id="cCloseBtn">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="confirm-text" id="cText">Remove this device record from Firebase?</p>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" id="cCancelBtn">Cancel</button>
+        <button class="btn danger" id="cConfirmBtn">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

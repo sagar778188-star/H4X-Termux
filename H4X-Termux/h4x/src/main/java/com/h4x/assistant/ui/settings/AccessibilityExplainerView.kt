@@ -61,8 +61,7 @@ fun AccessibilityExplainerView(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
-    var bound by remember { mutableStateOf(H4XAccessibilityService.instance != null) }
-    var listed by remember { mutableStateOf(H4XAccessibilityService.isEnabled(context)) }
+    var diag by remember { mutableStateOf(H4XAccessibilityService.diagnose(context)) }
     var secureGranted by remember { mutableStateOf(AccessibilityGuardian.hasSecurePermission(context)) }
     var batteryOk by remember {
         val pm = context.getSystemService(PowerManager::class.java)
@@ -71,8 +70,7 @@ fun AccessibilityExplainerView(
     var statusMsg by remember { mutableStateOf<String?>(null) }
 
     fun refreshStatus() {
-        bound = H4XAccessibilityService.instance != null
-        listed = H4XAccessibilityService.isEnabled(context)
+        diag = H4XAccessibilityService.diagnose(context)
         secureGranted = AccessibilityGuardian.hasSecurePermission(context)
         val pm = context.getSystemService(PowerManager::class.java)
         batteryOk = pm?.isIgnoringBatteryOptimizations(context.packageName) == true
@@ -86,7 +84,10 @@ fun AccessibilityExplainerView(
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    val adbCmd = remember { AccessibilityGuardian.adbGrantCommand(context) }
+    val bound = diag.isBound
+    val listed = diag.isListedInSettings || diag.isReportedBySystem
+    val adbCmd = remember { AccessibilityGuardian.adbCombinedCommand(context) }
+    val adbRestrictedCmd = remember { AccessibilityGuardian.adbAllowRestrictedCommand(context) }
 
     Column(
         modifier = Modifier
@@ -119,6 +120,16 @@ fun AccessibilityExplainerView(
                     listed -> palette.warning
                     else -> palette.danger
                 }
+            )
+            StatusLine(
+                label = "Master Accessibility Switch",
+                value = if (diag.isMasterEnabled) "ON" else "OFF",
+                valueColor = if (diag.isMasterEnabled) palette.success else palette.danger
+            )
+            StatusLine(
+                label = "System Service List",
+                value = if (diag.isReportedBySystem) "Bound by Android" else if (listed) "Listed / Unbound" else "Not enabled",
+                valueColor = if (diag.isReportedBySystem) palette.success else if (listed) palette.warning else palette.danger
             )
             StatusLine(
                 label = "Auto-Restore Permission",
@@ -219,12 +230,20 @@ fun AccessibilityExplainerView(
                     .padding(vertical = 4.dp)
             )
             ActionLine(
-                label = "Copy ADB Command",
+                label = "Copy Combined ADB Fix (Unblock + Auto-Heal)",
                 action = "copy",
                 accent = palette.accentViolet
             ) {
                 clipboard.setText(AnnotatedString(adbCmd))
-                statusMsg = "ADB command copied!"
+                statusMsg = "Combined ADB command copied!"
+            }
+            ActionLine(
+                label = "Copy Restricted-Settings Fix Only",
+                action = "copy",
+                accent = palette.accentCyan
+            ) {
+                clipboard.setText(AnnotatedString(adbRestrictedCmd))
+                statusMsg = "Restricted settings ADB command copied!"
             }
 
             SettingsSectionHeader(title = "Why Phone Turns It Off (OEM Fix)", accent = palette.accentMagenta)
