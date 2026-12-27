@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="h4x_app_name">Sara</string>
+    <string name="plugin_sara_app_name">Plugin Sara</string>
     <string name="accessibility_service_description">Lets Sara see screen content and perform taps, gestures, text entry, and scrolling when you ask for phone control.</string>
 </resources>

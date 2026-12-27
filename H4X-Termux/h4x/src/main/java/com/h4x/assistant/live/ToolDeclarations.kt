@@ -553,6 +553,166 @@ object ToolDeclarations {
 
             add(
                 decl(
+                    "teach_sara",
+                    "Teach Sara a permanent custom rule, Q&A, shortcut, or personal lesson so when the user mentions the trigger later, Sara replies using what they taught her.",
+                    props = mapOf(
+                        "trigger" to prop("string", "Phrase, question, or topic trigger taught by the owner"),
+                        "response" to prop("string", "How Sara should reply or what she should do/remember"),
+                        "category" to prop("string", "Optional category: custom, personal, game_lesson, coding, shortcut")
+                    ),
+                    required = listOf("trigger", "response")
+                )
+            )
+
+            add(
+                decl(
+                    "record_preference_feedback",
+                    "Save owner feedback or correction about Sara's reply style or behavior so she adapts permanently and never repeats the mistake.",
+                    props = mapOf(
+                        "kind" to prop("string", "correction, like, or dislike", listOf("correction", "like", "dislike")),
+                        "note" to prop("string", "Exact feedback or correction rule from the owner")
+                    ),
+                    required = listOf("kind", "note")
+                )
+            )
+
+            add(
+                decl(
+                    "get_learning_profile",
+                    "Return Sara's self-learning brain stats: Brain Level, XP, language/length preferences, top topics, most used tools, taught rules, and corrections."
+                )
+            )
+
+            add(
+                decl(
+                    "create_custom_skill",
+                    "Create or update a permanent markdown skill/guide file in Sara's Skills folder so she always remembers multi-step instructions.",
+                    props = mapOf(
+                        "name" to prop("string", "Short skill name without spaces, e.g. my_termux_setup"),
+                        "content" to prop("string", "Markdown notes, commands, or tips for this skill")
+                    ),
+                    required = listOf("name", "content")
+                )
+            )
+
+            add(
+                decl(
+                    "quick_habit_macros",
+                    "Create, list, get, or delete saved multi-step routine macros (e.g. 'coding setup', 'gaming prep').",
+                    props = mapOf(
+                        "action" to prop("string", "save, list, run, or delete", listOf("save", "list", "run", "delete")),
+                        "name" to prop("string", "Macro name"),
+                        "commands" to prop("string", "Steps or shell commands (required for save)")
+                    ),
+                    required = listOf("action")
+                )
+            )
+
+            add(
+                decl(
+                    "set_wallpaper",
+                    "Change the app's live anime girl wallpaper immediately by name, 'next', or 'random'. Available: Sakura Live, Azure Rain, Violet Cyber, Crimson Ember, Golden Dusk, Winter Frost, Neon Tokyo, Emerald Mist, Sakura Night, Starlight, Peach Sunset.",
+                    props = mapOf(
+                        "name" to prop("string", "Wallpaper name, 'next', or 'random'"),
+                        "motion" to prop("boolean", "Optional toggle for live parallax & particle FX")
+                    ),
+                    required = listOf("name")
+                )
+            )
+
+            add(
+                decl(
+                    "list_plugins",
+                    "List all installed Claude-style plugins and video editing skill packs with enabled/disabled state, triggers, and runnable actions."
+                )
+            )
+
+            add(
+                decl(
+                    "toggle_plugin",
+                    "Turn an installed plugin ON or OFF.",
+                    props = mapOf(
+                        "id" to prop("string", "Plugin id or name, e.g. reel-video-editor"),
+                        "enabled" to prop("boolean", "True to enable, false to disable")
+                    ),
+                    required = listOf("id", "enabled")
+                )
+            )
+
+            add(
+                decl(
+                    "get_plugin_instructions",
+                    "Load the full SKILL.md rules, actions, and script path for a specific plugin BEFORE executing it.",
+                    props = mapOf(
+                        "name" to prop("string", "Plugin id or name (e.g. reel-video-editor, auto-subtitle-maker, thumbnail-poster-maker)")
+                    ),
+                    required = listOf("name")
+                )
+            )
+
+            add(
+                decl(
+                    "run_plugin_script",
+                    "Run an enabled plugin's script inside Termux (for example FFmpeg video edit, subtitle generation, thumbnail creation, or media tool setup).",
+                    props = mapOf(
+                        "plugin_id" to prop("string", "Plugin id (e.g. reel-video-editor)"),
+                        "args" to prop("string", "Command-line arguments passed to the plugin script (e.g. \"reels /sdcard/DCIM/in.mp4 /sdcard/Movies/H4X_Edits/out.mp4\")")
+                    ),
+                    required = listOf("plugin_id")
+                )
+            )
+
+            add(
+                decl(
+                    "install_plugin_from_github",
+                    "Download and install a Claude-style plugin/skill pack directly from a GitHub repository URL or owner/repo.",
+                    props = mapOf(
+                        "url" to prop("string", "GitHub repo URL or owner/repo")
+                    ),
+                    required = listOf("url")
+                )
+            )
+
+            add(
+                decl(
+                    "open_plugin_sara",
+                    "Launch the standalone Plugin Sara 3rd app directly (bundled in this APK) to manage plugins, edit videos, or edit SKILL.md files.",
+                    props = mapOf(
+                        "tab" to prop("string", "Tab to open: plugins, editor (Video Editor), skills (Skill Editor), or logs", listOf("plugins", "editor", "skills", "logs")),
+                        "plugin_id" to prop("string", "Optional plugin id to pre-select (e.g. reel-video-editor)")
+                    )
+                )
+            )
+
+            add(
+                decl(
+                    "edit_video_quick",
+                    "Control Plugin Sara's Video Editor by voice to run FFmpeg actions (reels 9:16, trim, speed, filter, text, music, subtitles, thumbnail, audio, compress) and stream live logs into Plugin Sara.",
+                    props = mapOf(
+                        "action" to prop("string", "Video action", listOf("reels", "trim", "speed", "filter", "text", "music", "subtitles", "thumbnail", "audio", "compress")),
+                        "input_path" to prop("string", "Full input video path on phone (e.g. /sdcard/DCIM/Camera/v.mp4)"),
+                        "param" to prop("string", "Optional param (filter style like cyberpunk/cinematic, speed factor 1.5, text overlay, audio .mp3 path, .srt path, or trim start sec)"),
+                        "param2" to prop("string", "Optional 2nd param (trim duration sec or music volume 0.25)"),
+                        "output_path" to prop("string", "Optional output file path (defaults to /sdcard/Movies/H4X_Edits/)")
+                    ),
+                    required = listOf("action", "input_path")
+                )
+            )
+
+            add(
+                decl(
+                    "update_plugin_skill",
+                    "Edit or update a plugin's SKILL.md instructions live directly by voice (no rebuild needed).",
+                    props = mapOf(
+                        "plugin_id" to prop("string", "Plugin id or name"),
+                        "skill_markdown" to prop("string", "Updated SKILL.md content")
+                    ),
+                    required = listOf("plugin_id", "skill_markdown")
+                )
+            )
+
+            add(
+                decl(
                     "task_done",
                     "Mark the multi-step phone task complete and reset the step budget.",
                     props = mapOf("summary" to prop("string", "Short plain-English summary")),
