@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -17,23 +18,37 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.security.MessageDigest
+import kotlin.math.ceil
 
 data class Prices(val month: Long, val year: Long, val lifetime: Long)
 
 sealed class LicenseState {
     data object Disabled : LicenseState()
     data object Loading : LicenseState()
-    data class Allowed(val plan: String, val expiresAtMs: Long?, val notice: String) : LicenseState()
+    data class Allowed(
+        val plan: String,
+        val expiresAtMs: Long?,
+        val notice: String,
+        val isTrial: Boolean = false
+    ) : LicenseState()
     data class Blocked(val message: String) : LicenseState()
     data class UpdateRequired(val latest: String, val url: String, val notice: String) : LicenseState()
-    data class NeedsPro(val prices: Prices, val payInfo: String, val expired: Boolean) : LicenseState()
+    data class NeedsPro(
+        val prices: Prices,
+        val payInfo: String,
+        val expired: Boolean,
+        val wasTrial: Boolean = false
+    ) : LicenseState()
     data class Offline(val message: String) : LicenseState()
 }
 
 /**
- * Server-side controlled access (block / plan / forced update) backed by Firestore.
- * If Firebase is not configured (no google-services.json) the gate is Disabled and the app works normally.
- * All decisions (plan, status, expiry) live on the server; the app can only read them.
+ * Real-time server-side license & activation control backed by Cloud Firestore.
+ * - First launch automatically registers the device with status="active", plan="free".
+ * - Admin can activate / deactivate (block) any user in real time from the private Admin APK or Web Panel.
+ * - Admin can grant exact day counts (+1d, +7d, +15d, +30d, +90d, +365d, custom X days, Lifetime)
+ *   and configure defaultTrialDays globally for all new users.
+ * - Works automatically when app/google-services.json is present, OR with dynamic FirebaseOptions saved via configureFirebase().
  */
 object LicenseManager {
 
@@ -42,6 +57,10 @@ object LicenseManager {
     private const val K_MESSAGE = "message"
     private const val K_LAST_OK = "last_ok"
     private const val K_OFFSET = "offset"
+    private const val K_FB_PROJECT = "fb_project_id"
+    private const val K_FB_API_KEY = "fb_api_key"
+    private const val K_FB_APP_ID = "fb_app_id"
+    private const val DAY_MS = 86_400_000L
 
     private val _state = MutableStateFlow<LicenseState>(LicenseState.Loading)
     val state: StateFlow<LicenseState> = _state.asStateFlow()
@@ -65,18 +84,69 @@ object LicenseManager {
         else -> false
     }
 
+    /** Human-readable status summary for Settings UI. */
+    fun statusSummary(): String = when (val s = _state.value) {
+        is LicenseState.Disabled -> "Local mode"
+        is LicenseState.Loading -> "Checking…"
+        is LicenseState.Blocked -> "Blocked"
+        is LicenseState.UpdateRequired -> "Update needed"
+        is LicenseState.NeedsPro -> if (s.wasTrial) "Trial expired" else if (s.expired) "Pro expired" else "Pro required"
+        is LicenseState.Offline -> "Offline"
+        is LicenseState.Allowed -> when {
+            s.plan == "lifetime" -> "Lifetime Pro"
+            s.expiresAtMs != null -> {
+                val days = daysUntil(s.expiresAtMs)
+                val tag = if (s.isTrial) "Trial" else "Pro"
+                "$tag · ${days}d left"
+            }
+            s.plan == "cached" -> "Active (cached)"
+            else -> "Active · Free"
+        }
+    }
+
+    /** Remaining days until [expiresAtMs], rounded up cleanly (0 if expired). */
+    fun daysUntil(expiresAtMs: Long?): Long {
+        if (expiresAtMs == null) return -1L
+        val diff = expiresAtMs - nowMs()
+        if (diff <= 0L) return 0L
+        return ceil(diff.toDouble() / DAY_MS.toDouble()).toLong().coerceAtLeast(1L)
+    }
+
+    /** Allows dynamic Firebase config when google-services.json isn't bundled. */
+    @Synchronized
+    fun configureFirebase(context: Context, projectId: String, apiKey: String, appId: String) {
+        val ctx = context.applicationContext
+        appCtx = ctx
+        val p = prefs() ?: return
+        p.edit()
+            .putString(K_FB_PROJECT, projectId.trim())
+            .putString(K_FB_API_KEY, apiKey.trim())
+            .putString(K_FB_APP_ID, appId.trim())
+            .apply()
+        started = false
+        cfgReg?.remove(); userReg?.remove()
+        cfg = null; user = null
+        db = null
+        start(ctx)
+    }
+
     @Synchronized
     fun start(context: Context) {
         if (started) return
         started = true
         val ctx = context.applicationContext
         appCtx = ctx
-        if (runCatching { FirebaseApp.getApps(ctx).isEmpty() }.getOrDefault(true)) {
+        val ready = ensureFirebaseInitialized(ctx)
+        if (!ready) {
             _state.value = LicenseState.Disabled
             return
         }
         deviceId = computeDeviceId(ctx)
-        db = FirebaseFirestore.getInstance()
+        db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+        if (db == null) {
+            _state.value = LicenseState.Disabled
+            return
+        }
         val p = prefs()
         if (p?.getString(K_DECISION, "") == "blocked") {
             _state.value = LicenseState.Blocked(p.getString(K_MESSAGE, "").orEmpty().ifBlank { DEFAULT_BLOCK })
@@ -84,8 +154,34 @@ object LicenseManager {
         connect()
     }
 
+    private fun ensureFirebaseInitialized(ctx: Context): Boolean {
+        if (runCatching { FirebaseApp.getApps(ctx).isNotEmpty() }.getOrDefault(false)) {
+            return true
+        }
+        val p = prefs() ?: return false
+        val projectId = p.getString(K_FB_PROJECT, "").orEmpty().trim()
+        val apiKey = p.getString(K_FB_API_KEY, "").orEmpty().trim()
+        val appId = p.getString(K_FB_APP_ID, "").orEmpty().trim()
+        if (projectId.isEmpty() || apiKey.isEmpty() || appId.isEmpty()) return false
+        return runCatching {
+            val opts = FirebaseOptions.Builder()
+                .setProjectId(projectId)
+                .setApiKey(apiKey)
+                .setApplicationId(appId)
+                .setAuthDomain("$projectId.firebaseapp.com")
+                .build()
+            FirebaseApp.initializeApp(ctx, opts) != null
+        }.getOrDefault(false)
+    }
+
     fun retry() {
-        if (db == null) return
+        if (db == null) {
+            appCtx?.let {
+                started = false
+                start(it)
+            }
+            return
+        }
         cfgReg?.remove(); userReg?.remove()
         cfg = null; user = null
         if (_state.value !is LicenseState.Blocked) _state.value = LicenseState.Loading
@@ -175,11 +271,22 @@ object LicenseManager {
 
         val status = u.getString("status") ?: "active"
         val plan = u.getString("plan") ?: "free"
+        val createdAtMs = u.getTimestamp("createdAt")?.toDate()?.time
         val exp = u.getTimestamp("expiresAt")?.toDate()?.time
         val now = nowMs()
-        val isPro = plan == "lifetime" ||
-            ((plan == "pro_month" || plan == "pro_year") && exp != null && exp > now)
-        val expired = !isPro && (plan == "pro_month" || plan == "pro_year")
+
+        val isPaidPlan = plan == "lifetime" || plan.startsWith("pro")
+        val isPro = plan == "lifetime" || (isPaidPlan && exp != null && exp > now)
+        val paidExpired = !isPro && isPaidPlan
+
+        // Optional global free trial duration configured by Admin in config/app.defaultTrialDays
+        val defaultTrialDays = (c.getLong("defaultTrialDays") ?: 0L).coerceAtLeast(0L)
+        val trialEndMs: Long? = if (!isPaidPlan && defaultTrialDays > 0L && createdAtMs != null) {
+            createdAtMs + defaultTrialDays * DAY_MS
+        } else null
+        val trialExpired = trialEndMs != null && now >= trialEndMs
+        val effectiveExp = if (isPro) exp else trialEndMs
+        val inTrial = !isPro && trialEndMs != null && !trialExpired
 
         val graceMs = (c.getLong("graceHours") ?: 72L) * 3_600_000L
         val lastOk = p?.getLong(K_LAST_OK, 0L) ?: 0L
@@ -187,6 +294,12 @@ object LicenseManager {
         val minVersion = c.getLong("minVersionCode") ?: 0L
         val requirePro = c.getBoolean("requirePro") == true
         val blockMsg = c.getString("blockedMessage").orEmpty().ifBlank { DEFAULT_BLOCK }
+        val prices = Prices(
+            c.getLong("priceMonth") ?: 0L,
+            c.getLong("priceYear") ?: 0L,
+            c.getLong("priceLifetime") ?: 0L
+        )
+        val payInfo = c.getString("payInfo").orEmpty()
 
         val next: LicenseState = when {
             status == "blocked" -> LicenseState.Blocked(blockMsg)
@@ -197,16 +310,10 @@ object LicenseManager {
                 c.getString("apkUrl").orEmpty(),
                 notice
             )
-            requirePro && !isPro -> LicenseState.NeedsPro(
-                Prices(
-                    c.getLong("priceMonth") ?: 0L,
-                    c.getLong("priceYear") ?: 0L,
-                    c.getLong("priceLifetime") ?: 0L
-                ),
-                c.getString("payInfo").orEmpty(),
-                expired
-            )
-            else -> LicenseState.Allowed(plan, exp, notice)
+            paidExpired -> LicenseState.NeedsPro(prices, payInfo, expired = true, wasTrial = false)
+            trialExpired -> LicenseState.NeedsPro(prices, payInfo, expired = true, wasTrial = true)
+            requirePro && !isPro && !inTrial -> LicenseState.NeedsPro(prices, payInfo, expired = false, wasTrial = false)
+            else -> LicenseState.Allowed(plan, effectiveExp, notice, isTrial = inTrial)
         }
         _state.value = next
 
@@ -259,5 +366,5 @@ object LicenseManager {
 
     private fun deviceName(): String = (Build.MANUFACTURER + " " + Build.MODEL).trim().take(50)
 
-    private const val DEFAULT_BLOCK = "Your access has been blocked."
+    private const val DEFAULT_BLOCK = "Your access has been deactivated by Admin."
 }

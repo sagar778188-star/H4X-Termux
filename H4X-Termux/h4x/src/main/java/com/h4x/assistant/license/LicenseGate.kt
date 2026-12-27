@@ -57,9 +57,11 @@ fun LicenseGate(content: @Composable () -> Unit) {
         )
 
         is LicenseState.Blocked -> GateScreen(
-            title = "Access Blocked",
+            title = "Access Deactivated",
             body = s.message,
-            showId = true
+            showId = true,
+            buttonText = "Recheck Access",
+            onButton = { LicenseManager.retry() }
         )
 
         is LicenseState.UpdateRequired -> {
@@ -79,11 +81,24 @@ fun LicenseGate(content: @Composable () -> Unit) {
         }
 
         is LicenseState.NeedsPro -> GateScreen(
-            title = if (s.expired) "Pro Plan Expired" else "Pro Plan Required",
-            body = "1 Month: ₹${s.prices.month}\n1 Year: ₹${s.prices.year}\nLifetime: ₹${s.prices.lifetime}" +
-                (if (s.payInfo.isNotBlank()) "\n\n${s.payInfo}" else ""),
+            title = when {
+                s.wasTrial -> "Free Trial Expired"
+                s.expired -> "Pro Plan Expired"
+                else -> "Pro Plan Required"
+            },
+            body = buildString {
+                if (s.wasTrial) append("Your free trial period has ended. Ask Admin to extend your access.\n\n")
+                else if (s.expired) append("Your Pro plan duration has ended. Renew to continue.\n\n")
+                if (s.prices.month > 0L || s.prices.year > 0L || s.prices.lifetime > 0L) {
+                    append("1 Month: ₹${s.prices.month}\n1 Year: ₹${s.prices.year}\nLifetime: ₹${s.prices.lifetime}")
+                }
+                if (s.payInfo.isNotBlank()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append(s.payInfo)
+                }
+            }.ifBlank { "Please contact Admin to activate more days on your Device ID." },
             showId = true,
-            buttonText = "Recheck After Payment",
+            buttonText = "Recheck Access",
             onButton = { LicenseManager.retry() }
         )
 

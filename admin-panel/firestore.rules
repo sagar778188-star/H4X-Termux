@@ -10,7 +10,7 @@ service cloud.firestore {
     }
     function signedIn() { return request.auth != null; }
 
-    // Sab app settings: dam, update, notice. Sirf admin badal sakta hai.
+    // Sab app settings: defaultTrialDays, requirePro, dam, update, notice. Sirf admin badal sakta hai.
     match /config/{doc} {
       allow read: if signedIn();
       allow write: if isAdmin();

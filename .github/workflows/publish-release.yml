@@ -37,5 +37,5 @@ jobs:
           gh release create "${{ inputs.tag_name }}" "$APK_FILE" \
             --repo "${{ github.repository }}" \
             --title "H4X-Termux ${{ inputs.tag_name }}" \
-            --notes "H4X-Termux ${{ inputs.tag_name }} universal debug APK (Cyberpunk / Jarvis Neon Dark UI + TradingSkill merged)." \
+            --notes "H4X-Termux ${{ inputs.tag_name }} universal debug APK: Fixed global Normal / Cursive font toggle (now switches every screen instantly via shared StateFlow + Material3 Typography re-keying), upgraded real-time Cloud Firestore license engine (first-launch auto-activate, admin activate/deactivate, defaultTrialDays, custom day durations +1d/+7d/+15d/+30d/+90d/+365d/Custom/Lifetime), live Access / Pro Status row in Settings, plus 3 apps in 1 APK (Termux + Sara + Plugin Sara)." \
             --latest
