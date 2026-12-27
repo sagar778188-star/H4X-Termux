@@ -1,1 +1,1 @@
-include ':app', ':h4x', ':termux-shared', ':terminal-emulator', ':terminal-view'
+include ':app', ':h4x', ':admin-app', ':termux-shared', ':terminal-emulator', ':terminal-view'

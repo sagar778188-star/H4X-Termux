@@ -403,7 +403,8 @@ class LiveVoiceSession(
             userName = prefs.getUserName(),
             language = prefs.getLanguage(),
             voiceName = selectedVoice,
-            personaMode = prefs.getPersonaMode()
+            personaMode = prefs.getPersonaMode(),
+            isGuest = toolDispatcher.guestVoiceLocked
         )
 
         newClient.connect(

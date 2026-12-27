@@ -84,9 +84,19 @@ fun CallScreen(
     onEndCall: () -> Unit,
     onMinimize: () -> Unit
 ) {
+    val callCtx = androidx.compose.ui.platform.LocalContext.current
+    val callPrefs = remember(callCtx) { com.h4x.assistant.data.H4XPreferences(callCtx.applicationContext) }
+    val callWallId = remember(callPrefs) { callPrefs.getWallpaperId() }
+    val callWallMotion = remember(callPrefs) { callPrefs.isWallpaperMotionEnabled() }
+    val callCustomUri = remember(callPrefs) { callPrefs.getCustomWallpaperUri() }
     Box(modifier = Modifier.fillMaxSize()) {
-        // Keep bundled live wallpaper visible behind a subtle dark frosted tint for crisp call contrast.
-        LiveWallpaperBackground(scrimAlpha = 0.52f)
+        // Keep chosen live wallpaper visible behind a subtle dark frosted tint for crisp call contrast.
+        LiveWallpaperBackground(
+            scrimAlpha = 0.52f,
+            wallpaperId = callWallId,
+            motionEnabled = callWallMotion,
+            customUri = callCustomUri
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()

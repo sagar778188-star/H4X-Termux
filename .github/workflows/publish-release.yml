@@ -37,5 +37,5 @@ jobs:
           gh release create "${{ inputs.tag_name }}" "$APK_FILE" \
             --repo "${{ github.repository }}" \
             --title "H4X-Termux ${{ inputs.tag_name }}" \
-            --notes "H4X-Termux ${{ inputs.tag_name }} universal debug APK (Cyberpunk / Jarvis Neon Dark UI + TradingSkill merged)." \
+            --notes "H4X-Termux ${{ inputs.tag_name }} universal debug APK: Pre-connected directly to Firebase Realtime Database (gen-lang-client-0598976757-default-rtdb) — zero setup needed! First launch auto-activates the device; private Sara Admin APK controls live Activate/Deactivate, custom day durations (+1D/+7D/+15D/+30D/+90D/+365D/Custom/Lifetime), defaultTrialDays & broadcast notices. Includes fixed global Normal/Cursive font toggle and 3 apps in 1 APK (Termux + Sara + Plugin Sara)." \
             --latest

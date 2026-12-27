@@ -75,10 +75,11 @@ input[type=text],input[type=number],input[type=url],textarea{width:100%}
     <section id="settings" class="hide">
       <div class="card">
         <label style="display:flex;align-items:center;gap:8px;color:var(--tx);cursor:pointer"><input type="checkbox" id="requirePro"> Require Pro plan to use app</label>
+        <label>Default Free Trial Days for new users (0 = unlimited free until blocked)</label><input type="number" id="defaultTrialDays" min="0" value="0">
         <label>1 Month Price (₹)</label><input type="number" id="priceMonth" min="0">
         <label>1 Year Price (₹)</label><input type="number" id="priceYear" min="0">
         <label>Lifetime Price (₹)</label><input type="number" id="priceLifetime" min="0">
-        <label>Minimum version code (older versions blocked; current 119)</label><input type="number" id="minVersionCode" min="0">
+        <label>Minimum version code (older versions blocked; current 161)</label><input type="number" id="minVersionCode" min="0">
         <label>Latest version name (e.g. 0.119.0)</label><input type="text" id="latestVersionName">
         <label>APK download link (must start with https://)</label><input type="url" id="apkUrl">
         <label>Global notice shown to everyone (empty = hidden)</label><textarea id="notice" rows="2"></textarea>
@@ -176,7 +177,14 @@ function ago(t) {
 }
 function isPro(u) {
   if (u.plan === "lifetime") return true;
-  return (u.plan === "pro_month" || u.plan === "pro_year") && ms(u.expiresAt) > Date.now();
+  return (u.plan === "pro_month" || u.plan === "pro_year" || (u.plan || "").startsWith("pro")) && ms(u.expiresAt) > Date.now();
+}
+function daysLeftText(u) {
+  if (u.plan === "lifetime") return "Lifetime";
+  const m = ms(u.expiresAt);
+  if (!m) return "";
+  const d = Math.ceil((m - Date.now()) / DAY);
+  return d > 0 ? `${d}d left` : "Expired";
 }
 $("q").oninput = render;
 
@@ -208,25 +216,34 @@ function render() {
 
 function card(id, u, note) {
   const blocked = u.status === "blocked";
-  const planTxt = u.plan === "lifetime" ? "Lifetime" : u.plan === "pro_month" ? "Pro Month" : u.plan === "pro_year" ? "Pro Year" : "Free";
+  const planTxt = u.plan === "lifetime" ? "Lifetime" : u.plan === "pro_month" ? "Pro Month" : u.plan === "pro_year" ? "Pro Year" : (u.plan || "").startsWith("pro") ? "Pro" : "Free";
+  const dl = daysLeftText(u);
   const exp = ms(u.expiresAt) ? new Date(ms(u.expiresAt)).toLocaleDateString("en-US") : "";
   const c = el("div", { class: "card" });
   c.append(
     el("div", { class: "row" },
       el("b", {}, u.deviceName || "(unnamed)"),
       el("span", { class: "mono" }, id.slice(0, 12)),
-      el("span", { class: "badge " + (isPro(u) ? "b-pro" : "b-free") }, planTxt + (exp ? " · until " + exp : "")),
-      blocked ? el("span", { class: "badge b-blocked" }, "BLOCKED") : "",
+      el("span", { class: "badge " + (isPro(u) ? "b-pro" : "b-free") }, planTxt + (dl && u.plan !== "lifetime" ? " · " + dl : "") + (exp ? " (" + exp + ")" : "")),
+      blocked ? el("span", { class: "badge b-blocked" }, "DEACTIVATED") : el("span", { class: "badge b-pro" }, "ACTIVE"),
       u.notified === true ? el("span", { class: "badge b-warn" }, "NOTIFIED") : ""
     ),
     el("div", { class: "mu" }, "Last seen: " + ago(u.lastSeen) + " · version " + (u.appVersion || "-"))
   );
   const act = el("div", { class: "row", style: "margin-top:8px" });
   const add = (txt, cls, fn) => act.append(el("button", { class: cls ? "sm " + cls : "sm", onclick: fn }, txt));
-  if (blocked) add("Unblock", "ok", () => setStatus(id, "active"));
-  else add("Block", "bad", () => confirm("Block this user?") && setStatus(id, "blocked"));
-  add("+1 Month", "", () => extend(id, u, 30, "pro_month"));
-  add("+1 Year", "", () => extend(id, u, 365, "pro_year"));
+  if (blocked) add("Activate", "ok", () => setStatus(id, "active"));
+  else add("Deactivate", "bad", () => confirm("Deactivate (block) this user?") && setStatus(id, "blocked"));
+  add("+1D", "", () => extend(id, u, 1, "pro_custom"));
+  add("+7D", "", () => extend(id, u, 7, "pro_custom"));
+  add("+15D", "", () => extend(id, u, 15, "pro_custom"));
+  add("+30D", "", () => extend(id, u, 30, "pro_month"));
+  add("+90D", "", () => extend(id, u, 90, "pro_custom"));
+  add("+365D", "", () => extend(id, u, 365, "pro_year"));
+  add("Custom Days", "", () => {
+    const val = parseInt(prompt("Enter number of days to add:", "10") || "0", 10);
+    if (val > 0) extend(id, u, val, "pro_custom");
+  });
   add("Lifetime", "", () => confirm("Grant Lifetime Pro?") && updateDoc(doc(db, "users", id), { plan: "lifetime", expiresAt: deleteField() }));
   add("Set Free", "", () => confirm("Reset user plan to Free?") && updateDoc(doc(db, "users", id), { plan: "free", expiresAt: deleteField() }));
   c.append(act);
@@ -240,7 +257,7 @@ function setStatus(id, status) { return updateDoc(doc(db, "users", id), { status
 function extend(id, u, days, plan) {
   if (u.plan === "lifetime" && !confirm("This user has Lifetime Pro. Replace it anyway?")) return;
   const base = Math.max(Date.now(), u.plan === "lifetime" ? 0 : (ms(u.expiresAt) || 0));
-  return updateDoc(doc(db, "users", id), { plan, expiresAt: Timestamp.fromMillis(base + days * DAY) });
+  return updateDoc(doc(db, "users", id), { status: "active", plan, expiresAt: Timestamp.fromMillis(base + days * DAY) });
 }
 
 async function batchMarkNotified(flag) {
@@ -290,7 +307,7 @@ $("btn-unnotify-all").onclick = async () => {
   }
 };
 
-const NUM = ["priceMonth", "priceYear", "priceLifetime", "minVersionCode", "graceHours"];
+const NUM = ["defaultTrialDays", "priceMonth", "priceYear", "priceLifetime", "minVersionCode", "graceHours"];
 const TXT = ["latestVersionName", "apkUrl", "notice", "blockedMessage", "payInfo"];
 function fillSettings(d) {
   if (document.activeElement && document.activeElement.closest("#settings")) return;

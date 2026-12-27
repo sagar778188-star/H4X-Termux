@@ -41,6 +41,10 @@ class WebResearchTools(private val prefs: H4XPreferences) {
         var description = ""
         var language = ""
         var cloneUrl = "https://github.com/$owner/$repo.git"
+        var stars = 0
+        var forks = 0
+        var licenseName = ""
+        var updatedAt = ""
 
         runCatching {
             http.newCall(metaReq).execute().use { resp ->
@@ -50,11 +54,17 @@ class WebResearchTools(private val prefs: H4XPreferences) {
                     description = obj.get("description")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
                     language = obj.get("language")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
                     cloneUrl = obj.get("clone_url")?.takeIf { !it.isJsonNull }?.asString ?: cloneUrl
+                    stars = obj.get("stargazers_count")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+                    forks = obj.get("forks_count")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+                    updatedAt = obj.get("pushed_at")?.takeIf { !it.isJsonNull }?.asString?.take(10).orEmpty()
+                    licenseName = obj.get("license")?.takeIf { !it.isJsonNull }?.asJsonObject
+                        ?.get("spdx_id")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
                 }
             }
         }
 
         val files = fetchRepoRootFiles(owner, repo)
+        val termuxRecipe = inferTermuxInstallRecipe(files, language)
         val readme = fetchRawFile(owner, repo, defaultBranch, "README.md")
             ?: fetchRawFile(owner, repo, defaultBranch, "readme.md")
             ?: ""
@@ -65,14 +75,38 @@ class WebResearchTools(private val prefs: H4XPreferences) {
             addProperty("clone_url", cloneUrl)
             addProperty("default_branch", defaultBranch)
             addProperty("language", language)
+            addProperty("stars", stars)
+            addProperty("forks", forks)
+            addProperty("license", licenseName)
+            addProperty("last_updated", updatedAt)
             addProperty("description", description)
             addProperty("root_files", files.joinToString(", "))
-            addProperty("readme_excerpt", readme.take(5500))
+            addProperty("termux_recipe", termuxRecipe)
+            addProperty("readme_excerpt", readme.take(10500))
             addProperty(
                 "hint",
-                "Use clone_url with git clone, install matching Termux deps from root_files, and check README instructions before running."
+                "Use clone_url with git clone, run termux_recipe to install deps cleanly, and verify README instructions before executing."
             )
         }
+    }
+
+    private fun inferTermuxInstallRecipe(files: List<String>, language: String): String {
+        val f = files.map { it.lowercase() }.toSet()
+        val cmds = mutableListOf<String>()
+        when {
+            "requirements.txt" in f -> cmds.add("pkg install -y python git && pip install -r requirements.txt")
+            "pyproject.toml" in f || "setup.py" in f -> cmds.add("pkg install -y python git && pip install .")
+            "package.json" in f -> cmds.add("pkg install -y nodejs-lts git && npm install")
+            "go.mod" in f -> cmds.add("pkg install -y golang git && go build ./...")
+            "cargo.toml" in f -> cmds.add("pkg install -y rust git && cargo build --release")
+            "makefile" in f || "cmakelists.txt" in f -> cmds.add("pkg install -y clang make cmake git")
+            language.equals("Python", true) -> cmds.add("pkg install -y python git")
+            language.equals("JavaScript", true) || language.equals("TypeScript", true) -> cmds.add("pkg install -y nodejs-lts git")
+            language.equals("Shell", true) -> cmds.add("pkg install -y bash git curl")
+            else -> cmds.add("pkg install -y git")
+        }
+        if ("dockerfile" in f) cmds.add("(Note: Repo also has Dockerfile; check README for non-Docker Termux flags.)")
+        return cmds.joinToString(" | ")
     }
 
     fun searchWebDocs(query: String): JsonObject {
@@ -86,7 +120,7 @@ class WebResearchTools(private val prefs: H4XPreferences) {
                 return JsonObject().apply {
                     addProperty("ok", true)
                     addProperty("source", "google_search_grounding")
-                    addProperty("answer", grounded.take(4500))
+                    addProperty("answer", grounded.take(8500))
                 }
             }
         }
