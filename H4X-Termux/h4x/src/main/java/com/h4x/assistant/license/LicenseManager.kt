@@ -8,12 +8,12 @@ import android.provider.Settings
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.firestore.ListenerRegistration
-import com.google.firebase.firestore.Source
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.DatabaseReference
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ServerValue
+import com.google.firebase.database.ValueEventListener
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,12 +43,12 @@ sealed class LicenseState {
 }
 
 /**
- * Real-time server-side license & activation control backed by Cloud Firestore.
- * - First launch automatically registers the device with status="active", plan="free".
- * - Admin can activate / deactivate (block) any user in real time from the private Admin APK or Web Panel.
+ * Real-time server-side license & activation control backed by Firebase Realtime Database.
+ * - First launch automatically registers the device under /users/{deviceId} with status="active", plan="free".
+ * - Admin can activate / deactivate (block) any user in real time from the private Sara Admin APK.
  * - Admin can grant exact day counts (+1d, +7d, +15d, +30d, +90d, +365d, custom X days, Lifetime)
- *   and configure defaultTrialDays globally for all new users.
- * - Works automatically when app/google-services.json is present, OR with dynamic FirebaseOptions saved via configureFirebase().
+ *   and configure defaultTrialDays globally under /config/app.
+ * - Uses /.info/serverTimeOffset so users cannot bypass expiry by changing phone date/time.
  */
 object LicenseManager {
 
@@ -60,6 +60,7 @@ object LicenseManager {
     private const val K_FB_PROJECT = "fb_project_id"
     private const val K_FB_API_KEY = "fb_api_key"
     private const val K_FB_APP_ID = "fb_app_id"
+    private const val K_FB_DB_URL = "fb_db_url"
     private const val DAY_MS = 86_400_000L
 
     private val _state = MutableStateFlow<LicenseState>(LicenseState.Loading)
@@ -67,11 +68,12 @@ object LicenseManager {
 
     @Volatile private var started = false
     private var appCtx: Context? = null
-    private var db: FirebaseFirestore? = null
-    private var cfg: DocumentSnapshot? = null
-    private var user: DocumentSnapshot? = null
-    private var cfgReg: ListenerRegistration? = null
-    private var userReg: ListenerRegistration? = null
+    private var rootRef: DatabaseReference? = null
+    private var cfgSnap: DataSnapshot? = null
+    private var userSnap: DataSnapshot? = null
+    private var cfgListener: ValueEventListener? = null
+    private var userListener: ValueEventListener? = null
+    private var offsetListener: ValueEventListener? = null
     private var creating = false
     private val main = Handler(Looper.getMainLooper())
 
@@ -104,7 +106,6 @@ object LicenseManager {
         }
     }
 
-    /** Remaining days until [expiresAtMs], rounded up cleanly (0 if expired). */
     fun daysUntil(expiresAtMs: Long?): Long {
         if (expiresAtMs == null) return -1L
         val diff = expiresAtMs - nowMs()
@@ -112,21 +113,26 @@ object LicenseManager {
         return ceil(diff.toDouble() / DAY_MS.toDouble()).toLong().coerceAtLeast(1L)
     }
 
-    /** Allows dynamic Firebase config when google-services.json isn't bundled. */
     @Synchronized
-    fun configureFirebase(context: Context, projectId: String, apiKey: String, appId: String) {
+    fun configureFirebase(
+        context: Context,
+        projectId: String,
+        apiKey: String,
+        appId: String,
+        databaseUrl: String = ""
+    ) {
         val ctx = context.applicationContext
         appCtx = ctx
-        val p = prefs() ?: return
-        p.edit()
-            .putString(K_FB_PROJECT, projectId.trim())
-            .putString(K_FB_API_KEY, apiKey.trim())
-            .putString(K_FB_APP_ID, appId.trim())
-            .apply()
+        prefs()?.edit()
+            ?.putString(K_FB_PROJECT, projectId.trim())
+            ?.putString(K_FB_API_KEY, apiKey.trim())
+            ?.putString(K_FB_APP_ID, appId.trim())
+            ?.putString(K_FB_DB_URL, databaseUrl.trim())
+            ?.apply()
+        detach()
         started = false
-        cfgReg?.remove(); userReg?.remove()
-        cfg = null; user = null
-        db = null
+        cfgSnap = null; userSnap = null
+        rootRef = null
         start(ctx)
     }
 
@@ -136,17 +142,17 @@ object LicenseManager {
         started = true
         val ctx = context.applicationContext
         appCtx = ctx
-        val ready = ensureFirebaseInitialized(ctx)
-        if (!ready) {
+        if (!ensureFirebaseInitialized(ctx)) {
             _state.value = LicenseState.Disabled
             return
         }
         deviceId = computeDeviceId(ctx)
-        db = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
-        if (db == null) {
+        rootRef = runCatching { FirebaseDatabase.getInstance().reference }.getOrNull()
+        if (rootRef == null) {
             _state.value = LicenseState.Disabled
             return
         }
+        runCatching { FirebaseDatabase.getInstance().setPersistenceEnabled(true) }
         val p = prefs()
         if (p?.getString(K_DECISION, "") == "blocked") {
             _state.value = LicenseState.Blocked(p.getString(K_MESSAGE, "").orEmpty().ifBlank { DEFAULT_BLOCK })
@@ -162,53 +168,55 @@ object LicenseManager {
         val projectId = p.getString(K_FB_PROJECT, "").orEmpty().trim()
         val apiKey = p.getString(K_FB_API_KEY, "").orEmpty().trim()
         val appId = p.getString(K_FB_APP_ID, "").orEmpty().trim()
+        val dbUrl = p.getString(K_FB_DB_URL, "").orEmpty().trim()
         if (projectId.isEmpty() || apiKey.isEmpty() || appId.isEmpty()) return false
         return runCatching {
-            val opts = FirebaseOptions.Builder()
+            val builder = FirebaseOptions.Builder()
                 .setProjectId(projectId)
                 .setApiKey(apiKey)
                 .setApplicationId(appId)
-                .build()
-            FirebaseApp.initializeApp(ctx, opts) != null
+            if (dbUrl.isNotEmpty()) builder.setDatabaseUrl(dbUrl)
+            FirebaseApp.initializeApp(ctx, builder.build()) != null
         }.getOrDefault(false)
     }
 
     fun retry() {
-        if (db == null) {
+        if (rootRef == null) {
             appCtx?.let {
                 started = false
                 start(it)
             }
             return
         }
-        cfgReg?.remove(); userReg?.remove()
-        cfg = null; user = null
+        detach()
+        cfgSnap = null; userSnap = null
         if (_state.value !is LicenseState.Blocked) _state.value = LicenseState.Loading
         connect()
     }
 
     fun touch() {
-        val d = db ?: return
+        val root = rootRef ?: return
         if (deviceId.isEmpty() || FirebaseAuth.getInstance().currentUser == null) return
-        val ref = d.collection("users").document(deviceId)
-        ref.update(
-            mapOf(
-                "lastSeen" to FieldValue.serverTimestamp(),
-                "appVersion" to versionName(),
-                "deviceName" to deviceName()
+        val existing = userSnap
+        if (existing != null && existing.exists()) {
+            root.child("users").child(deviceId).updateChildren(
+                mapOf(
+                    "lastSeen" to ServerValue.TIMESTAMP,
+                    "appVersion" to versionName(),
+                    "deviceName" to deviceName()
+                )
             )
-        ).addOnSuccessListener {
-            ref.get(Source.SERVER).addOnSuccessListener { s ->
-                val ts = s.getTimestamp("lastSeen")
-                if (ts != null) {
-                    prefs()?.edit()
-                        ?.putLong(K_OFFSET, ts.toDate().time - System.currentTimeMillis())
-                        ?.putLong(K_LAST_OK, ts.toDate().time)
-                        ?.apply()
-                    recompute()
-                }
-            }
         }
+    }
+
+    private fun detach() {
+        val root = rootRef ?: return
+        cfgListener?.let { root.child("config").child("app").removeEventListener(it) }
+        userListener?.let { root.child("users").child(deviceId).removeEventListener(it) }
+        offsetListener?.let { root.child(".info").child("serverTimeOffset").removeEventListener(it) }
+        cfgListener = null
+        userListener = null
+        offsetListener = null
     }
 
     private fun connect() {
@@ -224,62 +232,84 @@ object LicenseManager {
     }
 
     private fun attach() {
-        val d = db ?: return
-        cfgReg = d.collection("config").document("app").addSnapshotListener { s, _ ->
-            cfg = s
-            recompute()
-        }
-        userReg = d.collection("users").document(deviceId).addSnapshotListener { s, e ->
-            if (e != null) {
-                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                    _state.value = LicenseState.Offline("Server denied access. Please contact the admin.")
-                }
-                return@addSnapshotListener
+        val root = rootRef ?: return
+        detach()
+
+        offsetListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val offset = (snapshot.value as? Number)?.toLong() ?: 0L
+                prefs()?.edit()?.putLong(K_OFFSET, offset)?.apply()
+                recompute()
             }
-            user = s
-            if (s != null && !s.exists() && !s.metadata.isFromCache) createUser()
-            recompute()
+            override fun onCancelled(error: DatabaseError) {}
         }
-        touch()
+        root.child(".info").child("serverTimeOffset").addValueEventListener(offsetListener!!)
+
+        cfgListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                cfgSnap = snapshot
+                recompute()
+            }
+            override fun onCancelled(error: DatabaseError) {
+                if (error.code == DatabaseError.PERMISSION_DENIED) {
+                    _state.value = LicenseState.Offline("Database denied access. Please contact Admin.")
+                }
+            }
+        }
+        root.child("config").child("app").addValueEventListener(cfgListener!!)
+
+        userListener = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                userSnap = snapshot
+                if (!snapshot.exists()) {
+                    createUser()
+                } else {
+                    prefs()?.edit()?.putLong(K_LAST_OK, nowMs())?.apply()
+                }
+                recompute()
+            }
+            override fun onCancelled(error: DatabaseError) {
+                if (error.code == DatabaseError.PERMISSION_DENIED) {
+                    _state.value = LicenseState.Offline("Server denied access. Please contact Admin.")
+                }
+            }
+        }
+        root.child("users").child(deviceId).addValueEventListener(userListener!!)
     }
 
     private fun createUser() {
         if (creating) return
+        val root = rootRef ?: return
         creating = true
-        val data = hashMapOf<String, Any>(
+        val data = mapOf<String, Any>(
             "plan" to "free",
             "status" to "active",
-            "createdAt" to FieldValue.serverTimestamp(),
-            "lastSeen" to FieldValue.serverTimestamp(),
+            "createdAt" to ServerValue.TIMESTAMP,
+            "lastSeen" to ServerValue.TIMESTAMP,
             "appVersion" to versionName(),
             "deviceName" to deviceName()
         )
-        db?.collection("users")?.document(deviceId)?.set(data)
-            ?.addOnCompleteListener { creating = false }
+        root.child("users").child(deviceId).setValue(data)
+            .addOnCompleteListener { creating = false }
     }
 
     @Synchronized
     private fun recompute() {
-        val c = cfg ?: return
-        val u = user ?: return
+        val c = cfgSnap ?: return
+        val u = userSnap ?: return
         if (!u.exists()) return
 
-        val fromServer = !u.metadata.isFromCache
-        val p = prefs()
-        if (fromServer) p?.edit()?.putLong(K_LAST_OK, nowMs())?.apply()
-
-        val status = u.getString("status") ?: "active"
-        val plan = u.getString("plan") ?: "free"
-        val createdAtMs = u.getTimestamp("createdAt")?.toDate()?.time
-        val exp = u.getTimestamp("expiresAt")?.toDate()?.time
         val now = nowMs()
+        val status = u.child("status").getValue(String::class.java) ?: "active"
+        val plan = u.child("plan").getValue(String::class.java) ?: "free"
+        val createdAtMs = u.asLongOrNull("createdAt")
+        val exp = u.asLongOrNull("expiresAt")
 
         val isPaidPlan = plan == "lifetime" || plan.startsWith("pro")
         val isPro = plan == "lifetime" || (isPaidPlan && exp != null && exp > now)
         val paidExpired = !isPro && isPaidPlan
 
-        // Optional global free trial duration configured by Admin in config/app.defaultTrialDays
-        val defaultTrialDays = (c.getLong("defaultTrialDays") ?: 0L).coerceAtLeast(0L)
+        val defaultTrialDays = (c.asLongOrNull("defaultTrialDays") ?: 0L).coerceAtLeast(0L)
         val trialEndMs: Long? = if (!isPaidPlan && defaultTrialDays > 0L && createdAtMs != null) {
             createdAtMs + defaultTrialDays * DAY_MS
         } else null
@@ -287,26 +317,22 @@ object LicenseManager {
         val effectiveExp = if (isPro) exp else trialEndMs
         val inTrial = !isPro && trialEndMs != null && !trialExpired
 
-        val graceMs = (c.getLong("graceHours") ?: 72L) * 3_600_000L
-        val lastOk = p?.getLong(K_LAST_OK, 0L) ?: 0L
-        val notice = c.getString("notice").orEmpty()
-        val minVersion = c.getLong("minVersionCode") ?: 0L
-        val requirePro = c.getBoolean("requirePro") == true
-        val blockMsg = c.getString("blockedMessage").orEmpty().ifBlank { DEFAULT_BLOCK }
+        val notice = c.child("notice").getValue(String::class.java).orEmpty()
+        val minVersion = c.asLongOrNull("minVersionCode") ?: 0L
+        val requirePro = c.child("requirePro").getValue(Boolean::class.java) == true
+        val blockMsg = c.child("blockedMessage").getValue(String::class.java).orEmpty().ifBlank { DEFAULT_BLOCK }
         val prices = Prices(
-            c.getLong("priceMonth") ?: 0L,
-            c.getLong("priceYear") ?: 0L,
-            c.getLong("priceLifetime") ?: 0L
+            c.asLongOrNull("priceMonth") ?: 0L,
+            c.asLongOrNull("priceYear") ?: 0L,
+            c.asLongOrNull("priceLifetime") ?: 0L
         )
-        val payInfo = c.getString("payInfo").orEmpty()
+        val payInfo = c.child("payInfo").getValue(String::class.java).orEmpty()
 
         val next: LicenseState = when {
             status == "blocked" -> LicenseState.Blocked(blockMsg)
-            !fromServer && now - lastOk > graceMs ->
-                LicenseState.Offline("No internet connection recently. Please turn on internet and try again.")
             minVersion > versionCode() -> LicenseState.UpdateRequired(
-                c.getString("latestVersionName").orEmpty(),
-                c.getString("apkUrl").orEmpty(),
+                c.child("latestVersionName").getValue(String::class.java).orEmpty(),
+                c.child("apkUrl").getValue(String::class.java).orEmpty(),
                 notice
             )
             paidExpired -> LicenseState.NeedsPro(prices, payInfo, expired = true, wasTrial = false)
@@ -321,8 +347,10 @@ object LicenseManager {
             is LicenseState.Allowed -> "allowed"
             else -> "other"
         }
-        p?.edit()?.putString(K_DECISION, decision)
+        prefs()?.edit()
+            ?.putString(K_DECISION, decision)
             ?.putString(K_MESSAGE, (next as? LicenseState.Blocked)?.message.orEmpty())
+            ?.putLong(K_LAST_OK, now)
             ?.apply()
     }
 
@@ -337,6 +365,9 @@ object LicenseManager {
             LicenseState.Offline("Internet is required on first launch or after an extended offline period. Turn on internet and try again.")
         }
     }
+
+    private fun DataSnapshot.asLongOrNull(key: String): Long? =
+        (child(key).value as? Number)?.toLong()
 
     private fun prefs() = appCtx?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 

@@ -26,6 +26,18 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x H4X-Termux/gradlew
 
+      - name: Inject Firebase google-services.json from Secret
+        env:
+          GOOGLE_SERVICES_JSON_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_JSON_B64" ]; then
+            echo "::error::Missing GOOGLE_SERVICES_JSON_B64 secret"
+            exit 1
+          fi
+          printf '%s' "$GOOGLE_SERVICES_JSON_B64" | base64 -d > H4X-Termux/app/google-services.json
+          cp H4X-Termux/app/google-services.json H4X-Termux/admin-app/google-services.json
+          echo "Injected google-services.json into :app and :admin-app"
+
       - name: Build User & Admin Debug APKs
         run: |
           set -o pipefail

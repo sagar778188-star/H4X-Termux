@@ -5,7 +5,6 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,17 +58,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.ListenerRegistration
-import com.google.firebase.firestore.Query
-import com.google.firebase.firestore.SetOptions
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ValueEventListener
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -95,8 +93,7 @@ private data class ManagedUser(
     val plan: String,
     val createdAtMs: Long?,
     val lastSeenMs: Long?,
-    val expiresAtMs: Long?,
-    val notified: Boolean
+    val expiresAtMs: Long?
 ) {
     val isBlocked: Boolean get() = status == "blocked"
     val isLifetime: Boolean get() = plan == "lifetime"
@@ -127,6 +124,9 @@ private data class GlobalAppConfig(
 )
 
 private enum class AdminScreen { SETUP, LOGIN, VERIFY_EMAIL, DASHBOARD }
+
+private fun DataSnapshot.asLongOrNull(key: String): Long? =
+    (child(key).value as? Number)?.toLong()
 
 class AdminMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -175,7 +175,7 @@ private fun AdminTheme(content: @Composable () -> Unit) {
 @Composable
 private fun AdminRoot() {
     val ctx = LocalContext.current
-    var screen by remember { mutableStateOf(AdminScreen.SETUP) }
+    var screen by remember { mutableStateOf(AdminScreen.LOGIN) }
     var currentUser by remember { mutableStateOf<FirebaseUser?>(null) }
     var initError by remember { mutableStateOf<String?>(null) }
     var savedCfg by remember { mutableStateOf(AdminConfigStore.load(ctx)) }
@@ -257,6 +257,7 @@ private fun SetupScreen(
     var projectId by remember { mutableStateOf(initial.projectId) }
     var apiKey by remember { mutableStateOf(initial.apiKey) }
     var appId by remember { mutableStateOf(initial.appId) }
+    var dbUrl by remember { mutableStateOf(initial.databaseUrl) }
     var adminEmail by remember { mutableStateOf(initial.adminEmail) }
     var localErr by remember { mutableStateOf(initialError) }
 
@@ -271,25 +272,21 @@ private fun SetupScreen(
         Spacer(Modifier.height(10.dp))
         Text("Sara Admin — Firebase Setup", color = TextPrimary, fontSize = 23.sp, fontWeight = FontWeight.Bold)
         Text(
-            "PRIVATE OWNER APP • Connect your Firebase project to control user activation & Pro duration in real time.",
+            "PRIVATE OWNER APP • Connect your Firebase Realtime Database.",
             color = TextMuted,
             fontSize = 13.sp
         )
         if (!localErr.isNullOrBlank()) {
             BannerMsg(localErr.orEmpty(), isError = true)
         }
-        AdminTextField(projectId, { projectId = it }, "Firebase Project ID (e.g. my-sara-app)")
+        AdminTextField(projectId, { projectId = it }, "Firebase Project ID")
         AdminTextField(apiKey, { apiKey = it }, "Firebase API Key")
-        AdminTextField(appId, { appId = it }, "Firebase App ID (1:123...:android/web:...)")
-        AdminTextField(
-            adminEmail,
-            { adminEmail = it },
-            "Admin Email (matches firestore.rules)",
-            keyboardType = KeyboardType.Email
-        )
+        AdminTextField(appId, { appId = it }, "Firebase App ID")
+        AdminTextField(dbUrl, { dbUrl = it }, "Realtime Database URL (https://...-default-rtdb.firebaseio.com)")
+        AdminTextField(adminEmail, { adminEmail = it }, "Admin Email", keyboardType = KeyboardType.Email)
         Button(
             onClick = {
-                val cfg = AdminFirebaseConfig(projectId, apiKey, appId, adminEmail)
+                val cfg = AdminFirebaseConfig(projectId, apiKey, appId, dbUrl, adminEmail)
                 if (!cfg.isValid) {
                     localErr = "Project ID, API Key, and App ID are required."
                 } else {
@@ -303,18 +300,6 @@ private fun SetupScreen(
         ) {
             Text("Connect Firebase", fontWeight = FontWeight.Bold, fontSize = 15.sp)
         }
-        Surface(
-            color = SurfaceCard,
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, BorderSubtle)
-        ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Quick Security Checklist", color = AccentCyan, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Text("1. In Firebase Console → Authentication, enable Anonymous + Email/Password.", color = TextMuted, fontSize = 12.5.sp)
-                Text("2. In Firestore Rules, paste admin-panel/firestore.rules with YOUR gmail in isAdmin().", color = TextMuted, fontSize = 12.5.sp)
-                Text("3. Create your admin account on the next screen & verify your email once.", color = TextMuted, fontSize = 12.5.sp)
-            }
-        }
     }
 }
 
@@ -324,7 +309,6 @@ private fun LoginScreen(
     onEditConfig: () -> Unit,
     onAuthenticated: (FirebaseUser) -> Unit
 ) {
-    val ctx = LocalContext.current
     var email by remember { mutableStateOf(defaultEmail) }
     var password by remember { mutableStateOf("") }
     var createMode by remember { mutableStateOf(false) }
@@ -343,7 +327,7 @@ private fun LoginScreen(
         Text("Sara Admin", color = TextPrimary, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         Text(
-            if (createMode) "Create Owner Admin Account" else "Private Real-Time Control Panel",
+            if (createMode) "Create Owner Admin Account" else "Realtime Database Control Panel (Connected)",
             color = AccentCyan,
             fontSize = 13.5.sp
         )
@@ -367,11 +351,6 @@ private fun LoginScreen(
                 val e = email.trim().lowercase()
                 if (e.isBlank() || password.length < 6) {
                     error = "Enter a valid email and password (at least 6 characters)."
-                    return@Button
-                }
-                val expected = AdminConfigStore.load(ctx).adminEmail
-                if (expected.isNotBlank() && e != expected) {
-                    error = "Only configured admin email ($expected) is allowed."
                     return@Button
                 }
                 loading = true
@@ -427,7 +406,7 @@ private fun VerifyEmailScreen(
     onLogout: () -> Unit
 ) {
     val ctx = LocalContext.current
-    var msg by remember { mutableStateOf("Firestore rules require email_verified == true. Check your inbox and tap the verification link.") }
+    var msg by remember { mutableStateOf("Database rules require email_verified === true. Open your Gmail and click the verification link once.") }
     var busy by remember { mutableStateOf(false) }
 
     Column(
@@ -476,12 +455,8 @@ private fun VerifyEmailScreen(
         OutlinedButton(
             onClick = {
                 user?.sendEmailVerification()
-                    ?.addOnSuccessListener {
-                        Toast.makeText(ctx, "Verification email sent!", Toast.LENGTH_SHORT).show()
-                    }
-                    ?.addOnFailureListener {
-                        Toast.makeText(ctx, it.localizedMessage ?: "Failed to send", Toast.LENGTH_SHORT).show()
-                    }
+                    ?.addOnSuccessListener { Toast.makeText(ctx, "Verification email sent!", Toast.LENGTH_SHORT).show() }
+                    ?.addOnFailureListener { Toast.makeText(ctx, it.localizedMessage ?: "Failed", Toast.LENGTH_SHORT).show() }
             },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
@@ -501,7 +476,7 @@ private fun DashboardScreen(
     onLogout: () -> Unit
 ) {
     val ctx = LocalContext.current
-    val db = remember { FirebaseFirestore.getInstance() }
+    val root = remember { FirebaseDatabase.getInstance().reference }
     var tab by remember { mutableStateOf(0) } // 0 = Users, 1 = Settings
     var users by remember { mutableStateOf<List<ManagedUser>>(emptyList()) }
     var notes by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -512,113 +487,127 @@ private fun DashboardScreen(
     var customDaysTarget by remember { mutableStateOf<ManagedUser?>(null) }
     var deleteTarget by remember { mutableStateOf<ManagedUser?>(null) }
 
-    DisposableEffect(db) {
-        val regs = mutableListOf<ListenerRegistration>()
-        regs += db.collection("users")
-            .orderBy("lastSeen", Query.Direction.DESCENDING)
-            .limit(300)
-            .addSnapshotListener { snap, err ->
-                if (err != null) {
-                    liveError = "Live sync error: ${err.message}"
-                    return@addSnapshotListener
-                }
+    DisposableEffect(root) {
+        val usersL = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
                 liveError = null
-                users = snap?.documents?.map { d ->
+                users = snapshot.children.mapNotNull { d ->
+                    val id = d.key ?: return@mapNotNull null
                     ManagedUser(
-                        id = d.id,
-                        deviceName = d.getString("deviceName").orEmpty().ifBlank { "(unknown device)" },
-                        appVersion = d.getString("appVersion").orEmpty().ifBlank { "-" },
-                        status = d.getString("status") ?: "active",
-                        plan = d.getString("plan") ?: "free",
-                        createdAtMs = d.getTimestamp("createdAt")?.toDate()?.time,
-                        lastSeenMs = d.getTimestamp("lastSeen")?.toDate()?.time,
-                        expiresAtMs = d.getTimestamp("expiresAt")?.toDate()?.time,
-                        notified = d.getBoolean("notified") == true
+                        id = id,
+                        deviceName = d.child("deviceName").getValue(String::class.java).orEmpty().ifBlank { "(unknown device)" },
+                        appVersion = d.child("appVersion").getValue(String::class.java).orEmpty().ifBlank { "-" },
+                        status = d.child("status").getValue(String::class.java) ?: "active",
+                        plan = d.child("plan").getValue(String::class.java) ?: "free",
+                        createdAtMs = d.asLongOrNull("createdAt"),
+                        lastSeenMs = d.asLongOrNull("lastSeen"),
+                        expiresAtMs = d.asLongOrNull("expiresAt")
                     )
-                } ?: emptyList()
+                }.sortedByDescending { it.lastSeenMs ?: 0L }
             }
-
-        regs += db.collection("adminNotes").addSnapshotListener { snap, _ ->
-            notes = snap?.documents?.associate { it.id to it.getString("text").orEmpty() } ?: emptyMap()
-        }
-
-        regs += db.collection("config").document("app").addSnapshotListener { d, _ ->
-            if (d != null && d.exists()) {
-                globalCfg = GlobalAppConfig(
-                    requirePro = d.getBoolean("requirePro") == true,
-                    defaultTrialDays = d.getLong("defaultTrialDays") ?: 0L,
-                    priceMonth = d.getLong("priceMonth") ?: 0L,
-                    priceYear = d.getLong("priceYear") ?: 0L,
-                    priceLifetime = d.getLong("priceLifetime") ?: 0L,
-                    minVersionCode = d.getLong("minVersionCode") ?: 0L,
-                    latestVersionName = d.getString("latestVersionName").orEmpty(),
-                    apkUrl = d.getString("apkUrl").orEmpty(),
-                    notice = d.getString("notice").orEmpty(),
-                    blockedMessage = d.getString("blockedMessage").orEmpty(),
-                    payInfo = d.getString("payInfo").orEmpty(),
-                    graceHours = d.getLong("graceHours") ?: 72L
-                )
+            override fun onCancelled(error: DatabaseError) {
+                liveError = "RTDB error: ${error.message}"
             }
         }
+        val notesL = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                val map = mutableMapOf<String, String>()
+                snapshot.children.forEach { c ->
+                    val k = c.key ?: return@forEach
+                    val v = c.child("text").getValue(String::class.java)
+                        ?: c.getValue(String::class.java)
+                        ?: ""
+                    map[k] = v
+                }
+                notes = map
+            }
+            override fun onCancelled(error: DatabaseError) {}
+        }
+        val cfgL = object : ValueEventListener {
+            override fun onDataChange(d: DataSnapshot) {
+                if (d.exists()) {
+                    globalCfg = GlobalAppConfig(
+                        requirePro = d.child("requirePro").getValue(Boolean::class.java) == true,
+                        defaultTrialDays = d.asLongOrNull("defaultTrialDays") ?: 0L,
+                        priceMonth = d.asLongOrNull("priceMonth") ?: 0L,
+                        priceYear = d.asLongOrNull("priceYear") ?: 0L,
+                        priceLifetime = d.asLongOrNull("priceLifetime") ?: 0L,
+                        minVersionCode = d.asLongOrNull("minVersionCode") ?: 0L,
+                        latestVersionName = d.child("latestVersionName").getValue(String::class.java).orEmpty(),
+                        apkUrl = d.child("apkUrl").getValue(String::class.java).orEmpty(),
+                        notice = d.child("notice").getValue(String::class.java).orEmpty(),
+                        blockedMessage = d.child("blockedMessage").getValue(String::class.java).orEmpty(),
+                        payInfo = d.child("payInfo").getValue(String::class.java).orEmpty(),
+                        graceHours = d.asLongOrNull("graceHours") ?: 72L
+                    )
+                }
+            }
+            override fun onCancelled(error: DatabaseError) {}
+        }
 
-        onDispose { regs.forEach { it.remove() } }
+        root.child("users").addValueEventListener(usersL)
+        root.child("adminNotes").addValueEventListener(notesL)
+        root.child("config").child("app").addValueEventListener(cfgL)
+
+        onDispose {
+            root.child("users").removeEventListener(usersL)
+            root.child("adminNotes").removeEventListener(notesL)
+            root.child("config").child("app").removeEventListener(cfgL)
+        }
     }
 
     fun toast(msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
 
     fun setStatus(user: ManagedUser, status: String) {
-        db.collection("users").document(user.id)
-            .update("status", status)
-            .addOnSuccessListener {
-                toast(if (status == "active") "Activated ${user.deviceName}" else "Deactivated ${user.deviceName}")
-            }
+        root.child("users").child(user.id).child("status").setValue(status)
+            .addOnSuccessListener { toast(if (status == "active") "Activated ${user.deviceName}" else "Deactivated ${user.deviceName}") }
             .addOnFailureListener { toast("Error: ${it.message}") }
     }
 
-    fun grantDays(user: ManagedUser, days: Long, planName: String = if (days == 30L) "pro_month" else if (days == 365L) "pro_year" else "pro_custom") {
+    fun grantDays(
+        user: ManagedUser,
+        days: Long,
+        planName: String = if (days == 30L) "pro_month" else if (days == 365L) "pro_year" else "pro_custom"
+    ) {
         val now = System.currentTimeMillis()
         val base = if (!user.isLifetime && (user.expiresAtMs ?: 0L) > now) user.expiresAtMs!! else now
-        val newExp = Timestamp(Date(base + days * DAY_MS))
-        db.collection("users").document(user.id)
-            .update(
-                mapOf(
-                    "status" to "active",
-                    "plan" to planName,
-                    "expiresAt" to newExp
-                )
+        val newExp = base + days * DAY_MS
+        root.child("users").child(user.id).updateChildren(
+            mapOf(
+                "status" to "active",
+                "plan" to planName,
+                "expiresAt" to newExp
             )
+        )
             .addOnSuccessListener { toast("Added +${days}d Pro to ${user.deviceName}") }
             .addOnFailureListener { toast("Error: ${it.message}") }
     }
 
     fun grantLifetime(user: ManagedUser) {
-        db.collection("users").document(user.id)
-            .update(
-                mapOf(
-                    "status" to "active",
-                    "plan" to "lifetime",
-                    "expiresAt" to FieldValue.delete()
-                )
+        root.child("users").child(user.id).updateChildren(
+            mapOf<String, Any?>(
+                "status" to "active",
+                "plan" to "lifetime",
+                "expiresAt" to null
             )
+        )
             .addOnSuccessListener { toast("Lifetime Pro granted to ${user.deviceName}") }
             .addOnFailureListener { toast("Error: ${it.message}") }
     }
 
     fun resetFree(user: ManagedUser) {
-        db.collection("users").document(user.id)
-            .update(
-                mapOf(
-                    "plan" to "free",
-                    "expiresAt" to FieldValue.delete()
-                )
+        root.child("users").child(user.id).updateChildren(
+            mapOf<String, Any?>(
+                "plan" to "free",
+                "expiresAt" to null
             )
+        )
             .addOnSuccessListener { toast("Reset ${user.deviceName} to Free") }
             .addOnFailureListener { toast("Error: ${it.message}") }
     }
 
     fun saveNote(userId: String, text: String) {
-        db.collection("adminNotes").document(userId)
-            .set(mapOf("text" to text.take(200)))
+        root.child("adminNotes").child(userId).child("text").setValue(text.take(200))
             .addOnSuccessListener { toast("Note saved") }
             .addOnFailureListener { toast("Error: ${it.message}") }
     }
@@ -629,14 +618,13 @@ private fun DashboardScreen(
             .safeDrawingPadding()
             .padding(horizontal = 14.dp)
     ) {
-        // Header
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Sara Admin", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("Sara Admin (RTDB Live)", color = TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 Text(adminEmail, color = AccentCyan, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -645,7 +633,6 @@ private fun DashboardScreen(
             }
         }
 
-        // Tabs
         Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -700,15 +687,15 @@ private fun DashboardScreen(
                             AdminTextField(noticeDraft, { noticeDraft = it }, "Message shown to all users…")
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 SmallChipBtn("Send Notice", AccentCyan, Color(0xFF04222B)) {
-                                    db.collection("config").document("app")
-                                        .set(mapOf("notice" to noticeDraft.trim().take(600)), SetOptions.merge())
+                                    root.child("config").child("app").child("notice")
+                                        .setValue(noticeDraft.trim().take(600))
                                         .addOnSuccessListener { toast("Notice pushed live!") }
                                         .addOnFailureListener { toast("Error: ${it.message}") }
                                 }
                                 SmallChipBtn("Clear Notice", SurfaceElevated, TextMuted) {
                                     noticeDraft = ""
-                                    db.collection("config").document("app")
-                                        .set(mapOf("notice" to ""), SetOptions.merge())
+                                    root.child("config").child("app").child("notice")
+                                        .setValue("")
                                         .addOnSuccessListener { toast("Notice cleared") }
                                 }
                             }
@@ -723,7 +710,7 @@ private fun DashboardScreen(
                 if (filtered.isEmpty()) {
                     item {
                         Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-                            Text("No users found yet. Users appear automatically on first launch.", color = TextMuted, fontSize = 13.sp)
+                            Text("No users yet. As soon as anyone opens H4X-Termux v0.162.0+, they appear here live!", color = TextMuted, fontSize = 13.sp)
                         }
                     }
                 } else {
@@ -765,8 +752,7 @@ private fun DashboardScreen(
                         "payInfo" to next.payInfo.trim().take(600),
                         "graceHours" to next.graceHours.coerceAtLeast(1L)
                     )
-                    db.collection("config").document("app")
-                        .set(map, SetOptions.merge())
+                    root.child("config").child("app").updateChildren(map)
                         .addOnSuccessListener { toast("Global controls saved live ✓") }
                         .addOnFailureListener { toast("Error: ${it.message}") }
                 }
@@ -774,7 +760,6 @@ private fun DashboardScreen(
         }
     }
 
-    // Custom Days Dialog
     customDaysTarget?.let { u ->
         var daysText by remember(u.id) { mutableStateOf("10") }
         AlertDialog(
@@ -803,17 +788,16 @@ private fun DashboardScreen(
         )
     }
 
-    // Delete confirmation
     deleteTarget?.let { u ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
             containerColor = SurfaceCard,
             title = { Text("Delete User Record?", color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = { Text("This deletes ${u.deviceName} (${u.id.take(12)}) from Firestore.", color = TextMuted) },
+            text = { Text("This removes ${u.deviceName} (${u.id.take(12)}) from Realtime Database.", color = TextMuted) },
             confirmButton = {
                 Button(
                     onClick = {
-                        db.collection("users").document(u.id).delete()
+                        root.child("users").child(u.id).removeValue()
                             .addOnSuccessListener { toast("Deleted record") }
                             .addOnFailureListener { toast("Error: ${it.message}") }
                         deleteTarget = null
@@ -889,11 +873,7 @@ private fun UserCard(
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 StatusBadge(planLabel, planColor)
-                Text(
-                    "v${user.appVersion} • ${formatAgo(user.lastSeenMs)}",
-                    color = TextMuted,
-                    fontSize = 11.5.sp
-                )
+                Text("v${user.appVersion} • ${formatAgo(user.lastSeenMs)}", color = TextMuted, fontSize = 11.5.sp)
             }
 
             if (user.expiresAtMs != null && !user.isLifetime) {
@@ -995,25 +975,15 @@ private fun GlobalSettingsTab(
                     keyboardType = KeyboardType.Number
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f)) {
-                        AdminTextField(priceMonth, { priceMonth = it.filter(Char::isDigit) }, "1M ₹", keyboardType = KeyboardType.Number)
-                    }
-                    Box(Modifier.weight(1f)) {
-                        AdminTextField(priceYear, { priceYear = it.filter(Char::isDigit) }, "1Y ₹", keyboardType = KeyboardType.Number)
-                    }
-                    Box(Modifier.weight(1f)) {
-                        AdminTextField(priceLife, { priceLife = it.filter(Char::isDigit) }, "Life ₹", keyboardType = KeyboardType.Number)
-                    }
+                    Box(Modifier.weight(1f)) { AdminTextField(priceMonth, { priceMonth = it.filter(Char::isDigit) }, "1M ₹", keyboardType = KeyboardType.Number) }
+                    Box(Modifier.weight(1f)) { AdminTextField(priceYear, { priceYear = it.filter(Char::isDigit) }, "1Y ₹", keyboardType = KeyboardType.Number) }
+                    Box(Modifier.weight(1f)) { AdminTextField(priceLife, { priceLife = it.filter(Char::isDigit) }, "Life ₹", keyboardType = KeyboardType.Number) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f)) {
-                        AdminTextField(minVer, { minVer = it.filter(Char::isDigit) }, "Min Version Code", keyboardType = KeyboardType.Number)
-                    }
-                    Box(Modifier.weight(1f)) {
-                        AdminTextField(graceHours, { graceHours = it.filter(Char::isDigit) }, "Grace Hours", keyboardType = KeyboardType.Number)
-                    }
+                    Box(Modifier.weight(1f)) { AdminTextField(minVer, { minVer = it.filter(Char::isDigit) }, "Min Version Code", keyboardType = KeyboardType.Number) }
+                    Box(Modifier.weight(1f)) { AdminTextField(graceHours, { graceHours = it.filter(Char::isDigit) }, "Grace Hours", keyboardType = KeyboardType.Number) }
                 }
-                AdminTextField(latestVer, { latestVer = it }, "Latest Version Name (e.g. 0.161.0)")
+                AdminTextField(latestVer, { latestVer = it }, "Latest Version Name (e.g. 0.162.0)")
                 AdminTextField(apkUrl, { apkUrl = it }, "APK Download URL (https://...)")
                 AdminTextField(notice, { notice = it }, "Global Notice Banner (empty = hidden)")
                 AdminTextField(blockedMsg, { blockedMsg = it }, "Deactivated / Blocked User Message")
@@ -1146,7 +1116,7 @@ private fun AdminTextField(
         onValueChange = onValueChange,
         label = { Text(label, fontSize = 12.sp, color = TextMuted) },
         singleLine = true,
-        visualTransformation = if (isPassword) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(10.dp),
