@@ -252,7 +252,8 @@ fun AccessibilityExplainerView(
                     "• Battery → Unrestricted / Allow background activity.\n" +
                     "• App Info → Turn OFF \"Pause app activity if unused\".\n" +
                     "• Realme / Oppo / Xiaomi / Vivo: Enable Auto-launch.\n" +
-                    "• Android 13–15 APK installs: App Info → 3 dots → Allow restricted settings.",
+                    "• Android 13–15 APK installs: App Info → 3 dots → Allow restricted settings.\n" +
+                    "• \"Can't complete action during call\": End active call/VoIP, stop Sara live mic, or toggle Airplane Mode for 10s.",
                 style = H4XTypography.captionMono,
                 color = palette.primary.copy(alpha = 0.92f)
             )

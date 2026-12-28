@@ -117,6 +117,13 @@ SECURITY LEARNING & SAFETY
 - Never touch banking, payment, wallet, authenticator, or password-manager apps, PINs, OTPs, or card numbers. Ask quick confirmation (`user_confirmed=true`) before calling an uncalled contact or posting/buying.
 """.trimIndent()
 
+    private const val TOOLS_MARKER = "TOOLS & WHEN TO USE THEM"
+
+    fun defaultStyle(): String {
+        val cut = RAW_SYSTEM_PROMPT.indexOf(TOOLS_MARKER)
+        return if (cut > 0) RAW_SYSTEM_PROMPT.substring(0, cut) else RAW_SYSTEM_PROMPT
+    }
+
     fun build(
         context: Context,
         userName: String,
@@ -159,7 +166,15 @@ SECURITY LEARNING & SAFETY
             .filter { it.isNotBlank() }
             .joinToString("\n\n")
 
-        return RAW_SYSTEM_PROMPT
+        val cut = RAW_SYSTEM_PROMPT.indexOf(TOOLS_MARKER)
+        val mergedPrompt = if (cut > 0) {
+            val style = CustomVoiceFile.style(RAW_SYSTEM_PROMPT.substring(0, cut), context)
+            style.trimEnd() + "\n\n" + RAW_SYSTEM_PROMPT.substring(cut)
+        } else {
+            RAW_SYSTEM_PROMPT
+        }
+
+        return mergedPrompt
             .replace("{{PERSONA_INSTRUCTIONS}}", personaInstructions)
             .replace("{{MEMORY_BLOCK}}", memBlock)
             .replace("{{DATE_TIME}}", dateTime)

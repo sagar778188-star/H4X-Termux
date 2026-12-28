@@ -186,7 +186,7 @@ class LiveVoiceSession(
         markActivity()
 
         val micStarted = micRecorder.start(
-            preferVoiceRecognition = false,
+            preferVoiceRecognition = true,
             noiseFilterModeProvider = { prefs.getNoiseFilterMode() },
             onChunk = { pcm ->
                 if (!active.get() || toolRunning.get()) return@start
@@ -417,7 +417,7 @@ class LiveVoiceSession(
         newClient.connect(
             apiKey = apiKey,
             voiceName = selectedVoice,
-            systemInstruction = prompt,
+            systemInstruction = prompt + CustomVoiceFile.promptSection(context),
             includeTools = true,
             resumptionHandle = resumeHandle,
             listener = object : GeminiLiveClient.Listener {

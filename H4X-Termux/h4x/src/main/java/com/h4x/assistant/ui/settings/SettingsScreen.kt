@@ -350,6 +350,8 @@ fun SettingsScreen(
                 }
             )
 
+            VoiceFileSettings()
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
