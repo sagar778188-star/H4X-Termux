@@ -65,6 +65,10 @@
         <button class="btn success" type="button" id="unlockAllBtn" style="flex:1;padding:9px 10px;font-size:12px;">Unlock All Users</button>
         <button class="btn ghost" type="button" id="copyRulesBtn" style="padding:9px 10px;font-size:12px;">Rules</button>
       </div>
+      <div style="display:flex;gap:8px;margin-top:8px;">
+        <button class="btn primary" type="button" id="openUpdateBtn" style="flex:1;padding:9px 12px;font-size:12.5px;">🚀 Push App Update Alert</button>
+        <span id="updateStatusBadge" style="display:flex;align-items:center;padding:0 10px;border-radius:99px;font-size:11px;font-weight:700;background:rgba(255,255,255,0.08);color:#94a3b8;">NO ALERT</span>
+      </div>
     </section>
 
     <!-- Error / Auth Banner -->
@@ -206,6 +210,54 @@
         <button class="btn ghost" id="sResetBtn">Reset Defaults</button>
         <div class="foot-right">
           <button class="btn primary" id="sSaveBtn">Save &amp; Connect</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- App Update Broadcast Modal -->
+  <div class="modal-backdrop hidden" id="updateModal">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <div>
+          <h2>App Update Broadcast</h2>
+          <p class="sub-id">Push live update notification to all Sara devices</p>
+        </div>
+        <button class="icon-btn" id="uCloseBtn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label for="uVersion">Latest Version (e.g. 0.168.0)</label>
+          <input type="text" id="uVersion" placeholder="0.168.0" />
+        </div>
+        <div class="field">
+          <label for="uVersionCode">Version Code (e.g. 168)</label>
+          <input type="number" id="uVersionCode" min="1" placeholder="168" />
+        </div>
+        <div class="field">
+          <label for="uDownloadUrl">Download APK URL</label>
+          <input type="url" id="uDownloadUrl" placeholder="https://github.com/sagar778188-star/H4X-Termux/releases/latest" />
+        </div>
+        <div class="field">
+          <label for="uMessage">Update Message</label>
+          <textarea id="uMessage" rows="2" placeholder="New Sara update is ready! Tap Update Now to install."></textarea>
+        </div>
+        <div class="toggle-row">
+          <div>
+            <strong>Force Update</strong>
+            <div class="hint">ON = mandatory full-screen prompt · OFF = top banner with Later</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="uForceToggle" />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn danger" id="uClearBtn">Clear Update</button>
+        <div class="foot-right">
+          <button class="btn ghost" id="uCancelBtn">Cancel</button>
+          <button class="btn primary" id="uPushBtn">Push Update</button>
         </div>
       </div>
     </div>

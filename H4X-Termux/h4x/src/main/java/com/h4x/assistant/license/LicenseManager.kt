@@ -21,6 +21,14 @@ import java.util.concurrent.TimeUnit
 
 data class Prices(val month: Long, val year: Long, val lifetime: Long)
 
+data class AppUpdateInfo(
+    val latestVersion: String,
+    val latestVersionCode: Int,
+    val downloadUrl: String,
+    val message: String,
+    val forceUpdate: Boolean
+)
+
 sealed class LicenseState {
     data object Disabled : LicenseState()
     data class Allowed(val label: String, val expiryMs: Long) : LicenseState()
@@ -63,6 +71,18 @@ object LicenseManager {
 
     private val _state = MutableStateFlow<LicenseState>(LicenseState.Allowed("Active", LIFETIME_MS))
     val state: StateFlow<LicenseState> = _state.asStateFlow()
+
+    private val _updateInfo = MutableStateFlow<AppUpdateInfo?>(null)
+    val updateInfo: StateFlow<AppUpdateInfo?> = _updateInfo.asStateFlow()
+
+    @Volatile
+    private var dismissedVersionKey: String = ""
+
+    fun dismissOptionalUpdate() {
+        val cur = _updateInfo.value ?: return
+        dismissedVersionKey = "${cur.latestVersionCode}_${cur.latestVersion}"
+        _updateInfo.value = null
+    }
 
     @Volatile
     private var appContext: Context? = null
@@ -144,6 +164,64 @@ object LicenseManager {
             .putBoolean(K_EXPIRED, expired)
             .putString(K_MESSAGE, message)
             .apply()
+    }
+
+    private fun buildConfigUrl(token: String?): String {
+        val base = "$DB_URL/config/app.json"
+        return if (!token.isNullOrBlank()) "$base?auth=${URLEncoder.encode(token, "UTF-8")}" else base
+    }
+
+    private fun checkUpdateBroadcast(ctx: Context, token: String) {
+        val respPair = runCatching {
+            val req = Request.Builder().url(buildConfigUrl(token)).get().build()
+            http.newCall(req).execute().use { resp -> resp.code to resp.body?.string().orEmpty() }
+        }.getOrNull() ?: return
+        if (respPair.first !in 200..299) return
+        val raw = respPair.second.trim()
+        if (raw.isEmpty() || raw == "null") {
+            _updateInfo.value = null
+            return
+        }
+        val obj = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull() ?: return
+        val active = obj.get("updateActive")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
+        if (!active) {
+            _updateInfo.value = null
+            return
+        }
+        val latestVer = obj.get("latestVersion")?.takeIf { !it.isJsonNull }?.asString.orEmpty().trim()
+        val latestCode = obj.get("latestVersionCode")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+        val url = obj.get("downloadUrl")?.takeIf { !it.isJsonNull }?.asString.orEmpty().trim()
+        val msg = obj.get("updateMessage")?.takeIf { !it.isJsonNull }?.asString.orEmpty().trim()
+            .ifBlank { "A new version of Sara is available! Tap Update Now to install." }
+        val force = obj.get("forceUpdate")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
+
+        val pkgInfo = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull()
+        val currentCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pkgInfo?.longVersionCode?.toInt() ?: 0
+        } else {
+            @Suppress("DEPRECATION")
+            pkgInfo?.versionCode ?: 0
+        }
+        val currentVer = pkgInfo?.versionName.orEmpty().trim()
+        val isNewer = (latestCode > 0 && latestCode > currentCode) ||
+            (latestCode == 0 && latestVer.isNotBlank() && latestVer != currentVer)
+
+        if (!isNewer) {
+            _updateInfo.value = null
+            return
+        }
+        val key = "${latestCode}_$latestVer"
+        if (!force && dismissedVersionKey == key) {
+            _updateInfo.value = null
+            return
+        }
+        _updateInfo.value = AppUpdateInfo(
+            latestVersion = latestVer.ifBlank { "v$latestCode" },
+            latestVersionCode = latestCode,
+            downloadUrl = url,
+            message = msg,
+            forceUpdate = force
+        )
     }
 
     private fun buildDeviceUrl(token: String?): String {
@@ -265,6 +343,9 @@ object LicenseManager {
             }
             return
         }
+
+        // Also check Admin's live App Update Broadcast flag (/config/app.json)
+        runCatching { checkUpdateBroadcast(ctx, token) }
 
         val now = System.currentTimeMillis()
         val appVer = runCatching {

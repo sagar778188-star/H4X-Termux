@@ -3,7 +3,7 @@ name: Build Aanya & Sara Admin APK
 on:
   workflow_dispatch:
   push:
-    branches: [ upgrade-v0.166.0 ]
+    branches: [ upgrade-v0.166.0, upgrade-v0.168.0 ]
     paths:
       - 'aanya-sara-admin/**'
       - '.github/workflows/build-aanya-admin.yml'
@@ -47,8 +47,8 @@ jobs:
             -A "$SRC/assets" \
             --min-sdk-version 23 \
             --target-sdk-version 34 \
-            --version-code 2 \
-            --version-name "1.1.0" \
+            --version-code 3 \
+            --version-name "1.2.0" \
             --rename-manifest-package "com.aanya.admin" \
             -o "$BUILD/unsigned.apk" \
             "$BUILD/res-zip/res.zip"
@@ -77,14 +77,14 @@ jobs:
             --ks "$BUILD/debug.keystore" \
             --ks-pass pass:android \
             --key-pass pass:android \
-            --out "$BUILD/Aanya-Sara-Admin-v1.1.0.apk" \
+            --out "$BUILD/Aanya-Sara-Admin-v1.2.0.apk" \
             "$BUILD/aligned.apk"
 
-          ls -lh "$BUILD/Aanya-Sara-Admin-v1.1.0.apk"
+          ls -lh "$BUILD/Aanya-Sara-Admin-v1.2.0.apk"
 
       - name: Upload Aanya & Sara Admin APK
         uses: actions/upload-artifact@v4
         with:
-          name: Aanya-Sara-Admin-v1.1.0
-          path: build-aanya-admin/Aanya-Sara-Admin-v1.1.0.apk
+          name: Aanya-Sara-Admin-v1.2.0
+          path: build-aanya-admin/Aanya-Sara-Admin-v1.2.0.apk
           if-no-files-found: error

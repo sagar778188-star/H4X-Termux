@@ -756,8 +756,8 @@ class LiveVoiceSession(
         private const val SILENCE_TIMEOUT_MS = Long.MAX_VALUE // never auto-stop on silence
         private const val SETUP_TIMEOUT_MS = 12_000L
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.14f
-        private const val ECHO_TAIL_MS = 220L
-        private const val POST_INTERRUPT_MUTE_MS = 90L
+        private const val ECHO_TAIL_MS = 420L
+        private const val POST_INTERRUPT_MUTE_MS = 160L
         private const val BARGE_IN_COOLDOWN_MS = 1_000L
         private const val BARGE_IN_HEADSET_LEVEL = 0.10f
         private const val BARGE_IN_HEADSET_FRAMES = 7 // 140 ms on headset

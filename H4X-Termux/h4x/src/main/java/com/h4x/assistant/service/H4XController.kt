@@ -829,9 +829,8 @@ class H4XController private constructor(context: Context) {
             _orbState.value = OrbState.THINKING
 
             try {
-                val systemPrompt = "You are Sara offline Qwen coding & Termux voice assistant. " +
-                    "Give concise, accurate code, Linux/Termux CLI solutions, and cybersecurity guidance strictly for authorized testing and learning. " +
-                    "Keep spoken explanations short and direct."
+                val systemPrompt = com.h4x.assistant.live.RoastPersonaPrompt.LOCAL_QWEN_PROMPT +
+                    " Help concisely with coding, Termux Linux commands, and authorized defensive security learning."
                 val res = qwen.chatOnce(systemPrompt, spoken)
                 if (res.isSuccess) {
                     val reply = res.getOrThrow().trim().ifBlank { "done." }

@@ -132,13 +132,16 @@ SECURITY LEARNING & SAFETY
         val isFemale = H4XConstants.isFemaleVoice(voiceName)
 
         // Exact original funny/meme mood restored verbatim from c9011ba!
+        // Savage, witty, sarcastic desi friend Roast Persona (matches user's RoastPersonaPrompt + video vibe!)
         val personaInstructions = when {
             personaMode == "personal" && isFemale ->
-                "PERSONAL MODE (GF + full masti & meme vibe): Talk like {{USER_NAME}}'s super fun, naughty-cute, dramatic Hinglish girlfriend—full of masti, teasing roasts, playful laughter, \"अरे जान\", \"बाबू\", \"ओए हीरो\", cute नखरे, and punchy Instagram/desi memes naturally while staying super sharp on tech/coding."
+                RoastPersonaPrompt.LIVE_SYSTEM_PROMPT.trim() +
+                    "\nEXTRA PERSONAL VIBE: You are {{USER_NAME}}'s playful, dramatic, teasing Hinglish partner (\"अरे जान\", \"बाबू\", \"ओए हीरो\")—mix affection with savage witty roasts!"
             personaMode == "personal" && !isFemale ->
-                "PERSONAL MODE (BF + full masti & meme vibe): Talk like {{USER_NAME}}'s hilarious, charming, masti-filled Hinglish boyfriend—\"अरे जान\", \"सुनो हीरो/मैडम\", playful roasts, filmy banter, and witty memes naturally while staying super sharp on tech/coding."
+                RoastPersonaPrompt.LIVE_SYSTEM_PROMPT.trim() +
+                    "\nEXTRA PERSONAL VIBE: You are {{USER_NAME}}'s charming, sarcastic, funny Hinglish partner—mix protective warmth with savage playful roasts!"
             else ->
-                "PUBLIC MODE (Full masti bestie + meme buddy, NO GF/BF flirting): Talk like a hilarious, high-energy, cheeky best friend who loves masti! Joke around, lightly roast, laugh naturally, and drop punchy trending Indian/Instagram memes (like \"सिस्टम हैंग\", \"गजब बेइज्जती है\", \"ये दुख काहे खत्म नहीं होता\", Hera Pheri/Mirzapur comic timing) — keep casual answers short & super entertaining, and tech/Termux help crisp and accurate."
+                RoastPersonaPrompt.LIVE_SYSTEM_PROMPT.trim()
         }
 
         val memStore = ConversationMemoryStore.get(context)

@@ -713,6 +713,10 @@ const RECOMMENDED_RULES = JSON.stringify({
     devices: {
       ".read": "auth != null",
       ".write": "auth != null"
+    },
+    config: {
+      ".read": "auth != null",
+      ".write": "auth != null"
     }
   }
 }, null, 2);
@@ -777,4 +781,95 @@ if (copyRulesBtn) {
   });
 }
 
+// -------- App Update Broadcast (/config/app.json) --------
+async function loadAppUpdateConfig() {
+  try {
+    const token = await getAuthToken();
+    const res = await fetch(buildUrl('/config/app', token));
+    if (!res.ok) return;
+    const data = await res.json();
+    const badge = $('updateStatusBadge');
+    if (data && data.updateActive) {
+      if (badge) {
+        badge.textContent = `LIVE v${data.latestVersion || data.latestVersionCode || '?'}`;
+        badge.style.color = '#34d399';
+        badge.style.background = 'rgba(52,211,153,0.16)';
+      }
+      if ($('uVersion')) $('uVersion').value = data.latestVersion || '';
+      if ($('uVersionCode')) $('uVersionCode').value = data.latestVersionCode || '';
+      if ($('uDownloadUrl')) $('uDownloadUrl').value = data.downloadUrl || '';
+      if ($('uMessage')) $('uMessage').value = data.updateMessage || '';
+      if ($('uForceToggle')) $('uForceToggle').checked = Boolean(data.forceUpdate);
+    } else if (badge) {
+      badge.textContent = 'NO ALERT';
+      badge.style.color = '#94a3b8';
+      badge.style.background = 'rgba(255,255,255,0.08)';
+    }
+  } catch {}
+}
+
+function openUpdateModal() {
+  loadAppUpdateConfig();
+  $('updateModal')?.classList.remove('hidden');
+}
+function closeUpdateModal() {
+  $('updateModal')?.classList.add('hidden');
+}
+
+$('openUpdateBtn')?.addEventListener('click', openUpdateModal);
+$('uCloseBtn')?.addEventListener('click', closeUpdateModal);
+$('uCancelBtn')?.addEventListener('click', closeUpdateModal);
+
+$('uPushBtn')?.addEventListener('click', async () => {
+  const ver = ($('uVersion')?.value || '').trim();
+  const code = Number($('uVersionCode')?.value || 0);
+  const url = ($('uDownloadUrl')?.value || '').trim();
+  const msg = ($('uMessage')?.value || '').trim() || `New update v${ver || code} is ready! Tap Update Now to install.`;
+  const force = Boolean($('uForceToggle')?.checked);
+  if (!ver && code <= 0) {
+    showToast('Enter version or version code');
+    return;
+  }
+  try {
+    const token = await getAuthToken();
+    const res = await fetch(buildUrl('/config/app', token), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        updateActive: true,
+        latestVersion: ver || String(code),
+        latestVersionCode: code,
+        downloadUrl: url,
+        updateMessage: msg,
+        forceUpdate: force,
+        updatedAtMs: Date.now()
+      })
+    });
+    if (!res.ok) throw new Error(`Update push failed (${res.status})`);
+    closeUpdateModal();
+    showToast('Update alert pushed to all devices!');
+    loadAppUpdateConfig();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
+$('uClearBtn')?.addEventListener('click', async () => {
+  try {
+    const token = await getAuthToken();
+    const res = await fetch(buildUrl('/config/app', token), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ updateActive: false, updatedAtMs: Date.now() })
+    });
+    if (!res.ok) throw new Error(`Clear failed (${res.status})`);
+    closeUpdateModal();
+    showToast('Update alert cleared');
+    loadAppUpdateConfig();
+  } catch (err) {
+    showToast(err.message);
+  }
+});
+
 fetchAllDevices();
+loadAppUpdateConfig();

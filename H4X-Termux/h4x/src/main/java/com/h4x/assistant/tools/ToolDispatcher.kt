@@ -420,7 +420,8 @@ class ToolDispatcher(
                     fail("invalid_arg", "prompt is required.")
                 } else {
                     val res = localQwen.chatOnce(
-                        "You are Qwen 2.5 Coder running offline on ${prefs.getUserName()}'s phone inside Termux. Help concisely with coding, Termux Linux commands, and authorized defensive security learning.",
+                        com.h4x.assistant.live.RoastPersonaPrompt.LOCAL_QWEN_PROMPT +
+                            " Help concisely with coding, Termux Linux commands, and authorized defensive security learning for ${prefs.getUserName()}.",
                         q
                     )
                     res.fold(
