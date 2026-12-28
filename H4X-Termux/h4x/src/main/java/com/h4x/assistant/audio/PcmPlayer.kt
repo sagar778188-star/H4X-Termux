@@ -371,10 +371,10 @@ class PcmPlayer(
         private const val PCM_GAIN = 1.15
         private const val SOFT_KNEE = 0.85
         private const val SOFT_HEADROOM = 0.14
-        private const val TARGET_BUFFER_BYTES = SAMPLE_RATE * 2 * 120 / 1000 // 120 ms @ 16 kHz mono
-        private const val PREBUFFER_BYTES = SAMPLE_RATE * 2 * 24 / 1000 // 24 ms low-latency jitter prebuffer
-        private const val PREBUFFER_MAX_WAIT_MS = 24L
-        private const val POLL_INTERVAL_MS = 15L
-        private const val DRAIN_GRACE_MS = 70L
+        private const val TARGET_BUFFER_BYTES = SAMPLE_RATE * 2 * 100 / 1000 // 100 ms @ 16 kHz mono (fast & glitch-free)
+        private const val PREBUFFER_BYTES = SAMPLE_RATE * 2 * 18 / 1000 // 18 ms balanced low-latency prebuffer
+        private const val PREBUFFER_MAX_WAIT_MS = 18L
+        private const val POLL_INTERVAL_MS = 10L
+        private const val DRAIN_GRACE_MS = 60L
     }
 }

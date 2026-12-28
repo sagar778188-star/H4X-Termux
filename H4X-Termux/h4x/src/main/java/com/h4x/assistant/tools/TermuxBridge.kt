@@ -93,6 +93,15 @@ class TermuxBridge(
             if (silent) {
                 return runDirectProcess(cmd, workdir, mirrorLive = false)
             }
+            // Prefer rock-solid direct bash execution mirrored live in Sara overlay whenever
+            // running in background (avoids PTY prompt-matching hangs & empty stdout).
+            // Use interactive Termux PTY mirroring only when explicitly foregrounding Termux.
+            if (background || TermuxLiveBridge.nativeHost == null) {
+                TermuxLiveBridge.requestTerminalOpen()
+                return synchronized(LIVE_EXEC_LOCK) {
+                    runDirectProcess(cmd, workdir, mirrorLive = true)
+                }
+            }
             return synchronized(LIVE_EXEC_LOCK) {
                 runLiveMirroredInApp(cmd, background, workdir)
             }
@@ -376,10 +385,13 @@ class TermuxBridge(
         latestText: String,
         stripTrailingPrompt: Boolean
     ): String {
-        val afterLines = latestText.lines().toMutableList()
+        val ansiRegex = Regex("\u001B\\[[;?0-9]*[A-Za-z]")
+        val cleanLatest = latestText.replace(ansiRegex, "")
+        val cleanBefore = beforeText.replace(ansiRegex, "")
+        val afterLines = cleanLatest.lines().toMutableList()
         if (afterLines.isEmpty()) return ""
 
-        val beforeLines = if (beforeText.isEmpty()) emptyList() else beforeText.lines()
+        val beforeLines = if (cleanBefore.isEmpty()) emptyList() else cleanBefore.lines()
         val searchFrom = (beforeLines.size - 2).coerceAtLeast(0)
         var startIdx = (beforeLines.size - 1).coerceAtLeast(0)
 

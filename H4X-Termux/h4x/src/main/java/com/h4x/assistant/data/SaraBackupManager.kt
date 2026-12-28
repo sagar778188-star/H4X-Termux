@@ -8,19 +8,21 @@ import com.h4x.assistant.agent.NotesStore
 import java.io.File
 
 /**
- * 1-Tap local Backup & Restore for Sara's memory, rolling summary, UI chat history, and notes.
+ * 1-Tap local Backup & Restore v2 for Sara's memory, rolling summary, UI chat history,
+ * notes, AND the entire Self-Learning Adaptive Brain (backwards-compatible with v1 backups).
  * Intentionally excludes API keys, OAuth tokens, and passwords for security.
  */
 object SaraBackupManager {
 
     data class BackupPayload(
-        val format: String = "sara-backup-v1",
+        val format: String = "sara-backup-v2",
         val exportedAtMs: Long = System.currentTimeMillis(),
         val facts: List<ConversationMemoryStore.MemoryFact> = emptyList(),
         val turns: List<ConversationMemoryStore.RecentTurn> = emptyList(),
         val rollingSummary: String = "",
         val uiChat: List<ConversationMemoryStore.PersistedChatItem> = emptyList(),
-        val notes: List<Note> = emptyList()
+        val notes: List<Note> = emptyList(),
+        val adaptiveBrain: AdaptiveLearningStore.LearningState? = null
     )
 
     data class BackupResult(
@@ -41,15 +43,18 @@ object SaraBackupManager {
         val app = context.applicationContext
         val mem = ConversationMemoryStore.get(app)
         val notesStore = NotesStore.get(app)
+        val brain = AdaptiveLearningStore.get(app)
         val payload = BackupPayload(
             exportedAtMs = System.currentTimeMillis(),
             facts = mem.facts.value,
             turns = mem.turns.value,
             rollingSummary = mem.getRollingSummary(),
             uiChat = mem.loadUiChat(),
-            notes = notesStore.notes.value
+            notes = notesStore.notes.value,
+            adaptiveBrain = brain.exportState()
         )
         val json = gson.toJson(payload)
+        val ruleCount = payload.adaptiveBrain?.taughtRules?.size ?: 0
 
         val primary = primaryBackupFile()
         val primaryOk = runCatching {
@@ -66,7 +71,7 @@ object SaraBackupManager {
         if (primaryOk) {
             return BackupResult(
                 ok = true,
-                message = "Saved ${payload.facts.size} facts, ${payload.turns.size} turns, ${payload.notes.size} notes -> /sdcard/JK/sara_backup.json",
+                message = "Saved ${payload.facts.size} facts, ${payload.turns.size} turns, $ruleCount lessons, ${payload.notes.size} notes -> /sdcard/JK/sara_backup.json",
                 filePath = primary.absolutePath
             )
         }
@@ -77,7 +82,7 @@ object SaraBackupManager {
             fallback.writeText(json)
             BackupResult(
                 ok = true,
-                message = "Saved (app storage) ${payload.facts.size} facts, ${payload.turns.size} turns, ${payload.notes.size} notes -> ${fallback.name}",
+                message = "Saved ${payload.facts.size} facts, $ruleCount lessons, ${payload.notes.size} notes -> ${fallback.name}",
                 filePath = fallback.absolutePath
             )
         }.getOrElse { e ->
@@ -97,6 +102,7 @@ object SaraBackupManager {
                 ?: return BackupResult(false, "Invalid backup file")
             val mem = ConversationMemoryStore.get(app)
             val notesStore = NotesStore.get(app)
+            val brain = AdaptiveLearningStore.get(app)
             val restoredFacts = mem.importSnapshot(
                 facts = payload.facts,
                 turns = payload.turns,
@@ -104,9 +110,10 @@ object SaraBackupManager {
                 uiChat = payload.uiChat
             )
             val restoredNotes = notesStore.mergeNotes(payload.notes)
+            val restoredBrain = brain.importState(payload.adaptiveBrain)
             BackupResult(
                 ok = true,
-                message = "Restored $restoredFacts facts, ${payload.turns.size} turns, $restoredNotes notes",
+                message = "Restored $restoredFacts facts, ${payload.turns.size} turns, $restoredBrain brain items, $restoredNotes notes",
                 filePath = source.absolutePath
             )
         }.getOrElse { e ->

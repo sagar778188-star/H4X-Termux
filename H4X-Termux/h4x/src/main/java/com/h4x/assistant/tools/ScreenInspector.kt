@@ -62,7 +62,7 @@ class ScreenInspector(private val context: Context) {
     private var lastSnapshot: ScreenSnapshot? = null
 
     fun inspect(onScreenshot: ((ByteArray) -> Unit)? = null): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val snap = runOnServiceThread(service) { captureSnapshot(service) }
@@ -75,11 +75,11 @@ class ScreenInspector(private val context: Context) {
 
         lastSnapshot = snap
         val visionAttached = attachScreenshotIfAllowed(onScreenshot)
-        val metrics = context.resources.displayMetrics
+        val (rw, rh) = getRealScreenSize()
         return snapshotToJson(snap, ok = true, screenChanged = true, loading = snap.hasProgressBar).apply {
             addProperty("vision_attached", visionAttached)
-            addProperty("screen_width", metrics.widthPixels)
-            addProperty("screen_height", metrics.heightPixels)
+            addProperty("screen_width", rw)
+            addProperty("screen_height", rh)
         }
     }
 
@@ -90,7 +90,7 @@ class ScreenInspector(private val context: Context) {
         userConfirmed: Boolean,
         onScreenshot: ((ByteArray) -> Unit)? = null
     ): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val current = runOnServiceThread(service) { captureSnapshot(service) }
@@ -100,9 +100,9 @@ class ScreenInspector(private val context: Context) {
             return errorJson("blocked_app", "Sensitive app is blocked.")
         }
 
-        val metrics = context.resources.displayMetrics
-        val x = (xPercent.coerceIn(1f, 99f) / 100f) * metrics.widthPixels.coerceAtLeast(1)
-        val y = (yPercent.coerceIn(1f, 99f) / 100f) * metrics.heightPixels.coerceAtLeast(1)
+        val (rw, rh) = getRealScreenSize()
+        val x = (xPercent.coerceIn(1f, 99f) / 100f) * rw.coerceAtLeast(1)
+        val y = (yPercent.coerceIn(1f, 99f) / 100f) * rh.coerceAtLeast(1)
 
         val hitElement = current.elements.lastOrNull { el ->
             el.bounds.contains(x.toInt(), y.toInt())
@@ -133,7 +133,7 @@ class ScreenInspector(private val context: Context) {
         durationMs: Long,
         onScreenshot: ((ByteArray) -> Unit)? = null
     ): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val current = runOnServiceThread(service) { captureSnapshot(service) }
@@ -143,9 +143,9 @@ class ScreenInspector(private val context: Context) {
             return errorJson("blocked_app", "Sensitive app is blocked.")
         }
 
-        val metrics = context.resources.displayMetrics
-        val w = metrics.widthPixels.coerceAtLeast(1).toFloat()
-        val h = metrics.heightPixels.coerceAtLeast(1).toFloat()
+        val (rw, rh) = getRealScreenSize()
+        val w = rw.coerceAtLeast(1).toFloat()
+        val h = rh.coerceAtLeast(1).toFloat()
         val sx = (startXPercent.coerceIn(1f, 99f) / 100f) * w
         val sy = (startYPercent.coerceIn(1f, 99f) / 100f) * h
         val ex = (endXPercent.coerceIn(1f, 99f) / 100f) * w
@@ -168,7 +168,7 @@ class ScreenInspector(private val context: Context) {
         return res
     }
 
-    fun captureScreenJpeg(maxDim: Int = 540, quality: Int = 58): ByteArray? {
+    fun captureScreenJpeg(maxDim: Int = 768, quality: Int = 68): ByteArray? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val service = H4XAccessibilityService.instance ?: return null
 
@@ -267,12 +267,30 @@ class ScreenInspector(private val context: Context) {
         return dispatchGestureBlocking(service, gesture)
     }
 
+    private fun getRealScreenSize(): Pair<Int, Int> {
+        return runCatching {
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val b = wm.currentWindowMetrics.bounds
+                if (b.width() > 0 && b.height() > 0) return@runCatching b.width() to b.height()
+            }
+            val dm = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(dm)
+            if (dm.widthPixels > 0 && dm.heightPixels > 0) dm.widthPixels to dm.heightPixels
+            else context.resources.displayMetrics.widthPixels to context.resources.displayMetrics.heightPixels
+        }.getOrElse {
+            context.resources.displayMetrics.widthPixels to context.resources.displayMetrics.heightPixels
+        }
+    }
+
     private fun dispatchGestureBlocking(
         service: H4XAccessibilityService,
         gesture: GestureDescription
     ): Boolean {
         val latch = CountDownLatch(1)
         var completed = false
+        val callbackHandler = Handler(Looper.getMainLooper())
         val dispatched = runCatching {
             service.dispatchGesture(
                 gesture,
@@ -287,16 +305,16 @@ class ScreenInspector(private val context: Context) {
                         latch.countDown()
                     }
                 },
-                null
+                callbackHandler
             )
         }.getOrDefault(false)
         if (!dispatched) return false
-        latch.await(1500, TimeUnit.MILLISECONDS)
+        latch.await(1600, TimeUnit.MILLISECONDS)
         return completed
     }
 
     fun tap(number: Int, label: String, mode: String, userConfirmed: Boolean): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val current = runOnServiceThread(service) { captureSnapshot(service) }
@@ -324,9 +342,16 @@ class ScreenInspector(private val context: Context) {
         }
 
         val longPress = mode.equals("long_press", ignoreCase = true)
-        val acted = runOnServiceThread(service) {
+        var acted = runOnServiceThread(service) {
             performTapOnNode(service, target, longPress)
         } ?: false
+        if (!acted) {
+            val cx = target.bounds.centerX().toFloat()
+            val cy = target.bounds.centerY().toFloat()
+            if (cx > 0f && cy > 0f) {
+                acted = dispatchTapCoordinate(service, cx, cy, longPress)
+            }
+        }
 
         if (!acted) {
             return errorJson("tap_failed", "Could not tap '${target.label}'.")
@@ -343,7 +368,7 @@ class ScreenInspector(private val context: Context) {
         clearFirst: Boolean,
         onScreenshot: ((ByteArray) -> Unit)? = null
     ): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val current = runOnServiceThread(service) { captureSnapshot(service) }
@@ -385,7 +410,7 @@ class ScreenInspector(private val context: Context) {
     }
 
     fun scroll(direction: String, amount: String): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val pre = runOnServiceThread(service) { captureSnapshot(service) }
@@ -395,9 +420,7 @@ class ScreenInspector(private val context: Context) {
             return errorJson("blocked_app", "Sensitive app is blocked.")
         }
 
-        val acted = runOnServiceThread(service) {
-            performScroll(service, direction.lowercase(), amount.lowercase())
-        } ?: false
+        val acted = performScrollFixed(service, pre.packageName, direction.lowercase(), amount.lowercase())
 
         if (!acted) {
             return errorJson("scroll_failed", "Nothing scrollable in direction $direction.")
@@ -407,7 +430,7 @@ class ScreenInspector(private val context: Context) {
     }
 
     fun pressKey(key: String): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val pre = runOnServiceThread(service) { captureSnapshot(service) }
@@ -439,7 +462,7 @@ class ScreenInspector(private val context: Context) {
     }
 
     fun waitAndInspect(ms: Long): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val prevSig = lastSnapshot?.signature.orEmpty()
@@ -464,7 +487,7 @@ class ScreenInspector(private val context: Context) {
     }
 
     fun termuxSendAndRead(command: String, submit: Boolean, waitMs: Long): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val cmd = command.trim()
@@ -560,7 +583,7 @@ class ScreenInspector(private val context: Context) {
         isCancelled: () -> Boolean,
         onScreenshot: ((ByteArray) -> Unit)? = null
     ): JsonObject {
-        val service = H4XAccessibilityService.instance
+        val service = requireService()
             ?: return accessibilityDisabledJson()
 
         val message = text.trim()
@@ -905,16 +928,8 @@ class ScreenInspector(private val context: Context) {
         if (node != null && node.performAction(actionId)) {
             return true
         }
-        // Fallback: dispatch tap gesture at element center if node action returned false.
-        val cx = target.bounds.centerX().toFloat()
-        val cy = target.bounds.centerY().toFloat()
-        if (cx <= 0f || cy <= 0f) return false
-        val path = Path().apply { moveTo(cx, cy) }
-        val duration = if (longPress) 550L else 60L
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, duration))
-            .build()
-        return service.dispatchGesture(gesture, null, null)
+        // Fallback is executed via dispatchGestureBlocking in caller (safe main-looper callback).
+        return false
     }
 
     private fun performTypeWithSettle(
@@ -1153,41 +1168,70 @@ class ScreenInspector(private val context: Context) {
         return labeledMatch ?: rightIconMatch
     }
 
-    private fun performScroll(
+    private fun performScrollFixed(
         service: H4XAccessibilityService,
+        pkg: String,
         direction: String,
         amount: String
     ): Boolean {
-        val root = findBestAppRoot(service) ?: return false
-        val scrollable = findFirstScrollable(root)
-        val forward = direction == "down" || direction == "right"
-        if (scrollable != null && amount != "page") {
-            val action = if (forward) {
-                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-            } else {
-                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-            }
-            if (scrollable.performAction(action)) return true
+        val isReelFeed = pkg.contains("instagram", ignoreCase = true) ||
+            pkg.contains("youtube", ignoreCase = true) ||
+            pkg.contains("musically", ignoreCase = true) ||
+            pkg.contains("trill", ignoreCase = true) ||
+            pkg.contains("mohalla.video", ignoreCase = true) ||
+            pkg.contains("shortvideos", ignoreCase = true) ||
+            pkg.contains("snapchat", ignoreCase = true)
+
+        // On Instagram Reels / Shorts / TikTok ViewPager2, ACTION_SCROLL_FORWARD only nudges
+        // halfway and bounces back! Always use a decisive 66% blocking flick off-center.
+        if (!isReelFeed && amount != "page") {
+            val nodeScrolled = runOnServiceThread(service) {
+                val root = findBestAppRoot(service) ?: return@runOnServiceThread false
+                val scrollable = findFirstScrollable(root) ?: return@runOnServiceThread false
+                val forward = direction == "down" || direction == "right"
+                val action = if (forward) {
+                    AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                } else {
+                    AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                }
+                scrollable.performAction(action)
+            } ?: false
+            if (nodeScrolled) return true
         }
 
-        val metrics = context.resources.displayMetrics
-        val w = metrics.widthPixels.toFloat()
-        val h = metrics.heightPixels.toFloat()
-        val frac = if (amount == "page") 0.65f else 0.40f
-        val (sx, sy, ex, ey) = when (direction) {
-            "up" -> listOf(w * 0.5f, h * 0.35f, w * 0.5f, h * (0.35f + frac))
-            "left" -> listOf(w * 0.25f, h * 0.5f, w * (0.25f + frac), h * 0.5f)
-            "right" -> listOf(w * 0.75f, h * 0.5f, w * (0.75f - frac), h * 0.5f)
-            else -> listOf(w * 0.5f, h * 0.7f, w * 0.5f, h * (0.7f - frac))
+        val (rw, rh) = getRealScreenSize()
+        val w = rw.coerceAtLeast(1).toFloat()
+        val h = rh.coerceAtLeast(1).toFloat()
+        val swipeX = w * 0.44f // slightly left of center to avoid Reels double-tap/caption/side icons
+        val (sx, sy, ex, ey, durationMs) = if (isReelFeed || amount == "page") {
+            when (direction) {
+                "up" -> listOf(swipeX, h * 0.18f, swipeX, h * 0.84f, 190f)
+                "left" -> listOf(w * 0.18f, h * 0.50f, w * 0.84f, h * 0.50f, 190f)
+                "right" -> listOf(w * 0.84f, h * 0.50f, w * 0.18f, h * 0.50f, 190f)
+                else -> listOf(swipeX, h * 0.80f, swipeX, h * 0.14f, 190f) // decisive next-reel flick
+            }
+        } else {
+            when (direction) {
+                "up" -> listOf(swipeX, h * 0.30f, swipeX, h * 0.78f, 240f)
+                "left" -> listOf(w * 0.22f, h * 0.50f, w * 0.78f, h * 0.50f, 240f)
+                "right" -> listOf(w * 0.78f, h * 0.50f, w * 0.22f, h * 0.50f, 240f)
+                else -> listOf(swipeX, h * 0.76f, swipeX, h * 0.26f, 240f)
+            }
         }
+
         val path = Path().apply {
             moveTo(sx, sy)
             lineTo(ex.coerceIn(10f, w - 10f), ey.coerceIn(10f, h - 10f))
         }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 260L))
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs.toLong()))
             .build()
-        return service.dispatchGesture(gesture, null, null)
+        val ok = dispatchGestureBlocking(service, gesture)
+        if (ok && isReelFeed) {
+            // Allow ViewPager2 fling/snap animation to fully lock on the next reel.
+            Thread.sleep(360L)
+        }
+        return ok
     }
 
     private fun findMatchingNode(
@@ -1368,11 +1412,23 @@ class ScreenInspector(private val context: Context) {
         return externalTop ?: activeRoot ?: appWindows.firstOrNull()?.root
     }
 
+    private fun requireService(): H4XAccessibilityService? {
+        H4XAccessibilityService.instance?.let { return it }
+        if (com.h4x.assistant.service.AccessibilityGuardian.tryQuickRecover(context)) {
+            return H4XAccessibilityService.instance
+        }
+        return null
+    }
+
     private fun accessibilityDisabledJson(): JsonObject {
-        val msg = if (H4XAccessibilityService.isEnabled(context)) {
-            "Phone control (Accessibility) was temporarily disconnected by Android/Realme. Toggle H4X off and back on in Settings -> Accessibility."
-        } else {
-            "Phone control (Accessibility) is OFF. Ask the user to enable H4X in Settings -> phone control."
+        val diag = H4XAccessibilityService.diagnose(context)
+        val msg = when {
+            !diag.isMasterEnabled && diag.isListedInSettings ->
+                "System Accessibility master switch is OFF. Open Android Settings -> Accessibility and turn it ON."
+            diag.isListedInSettings || diag.isReportedBySystem ->
+                "Phone control (Sara Accessibility) was temporarily disconnected by Android/OEM battery manager. Toggle Sara off and back on in Settings -> Accessibility, or open Sara Settings -> Phone Control for auto-heal."
+            else ->
+                "Phone control (Sara Accessibility) is OFF. Ask the user to enable Sara in Settings -> Phone Control. On Android 13-15 sideloaded APKs, first tap App Info -> 3 dots -> Allow restricted settings."
         }
         return errorJson("accessibility_disabled", msg)
     }

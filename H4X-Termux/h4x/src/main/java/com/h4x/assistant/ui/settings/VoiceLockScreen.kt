@@ -102,7 +102,7 @@ fun VoiceLockScreen(onBack: () -> Unit) {
                 delay(250L)
             }
             val started = recorder.start(
-                preferVoiceRecognition = false,
+                preferVoiceRecognition = true,
                 noiseFilterModeProvider = { prefs.getNoiseFilterMode() },
                 onChunk = { pcm ->
                     if (builder.addChunk(pcm)) {
@@ -172,7 +172,7 @@ fun VoiceLockScreen(onBack: () -> Unit) {
                 delay(250L)
             }
             val ok = recorder.start(
-                preferVoiceRecognition = false,
+                preferVoiceRecognition = true,
                 noiseFilterModeProvider = { prefs.getNoiseFilterMode() },
                 onChunk = { pcm ->
                     monitor.feed(pcm, SystemClock.elapsedRealtime())

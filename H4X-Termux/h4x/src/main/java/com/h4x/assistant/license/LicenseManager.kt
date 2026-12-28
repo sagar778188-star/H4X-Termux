@@ -2,262 +2,418 @@ package com.h4x.assistant.license
 
 import android.content.Context
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.provider.Settings
-import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.DocumentSnapshot
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.firestore.ListenerRegistration
-import com.google.firebase.firestore.Source
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.h4x.assistant.data.H4XPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.security.MessageDigest
+import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.net.URLEncoder
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 data class Prices(val month: Long, val year: Long, val lifetime: Long)
 
+data class AppUpdateInfo(
+    val latestVersion: String,
+    val latestVersionCode: Int,
+    val downloadUrl: String,
+    val message: String,
+    val forceUpdate: Boolean
+)
+
 sealed class LicenseState {
     data object Disabled : LicenseState()
-    data object Loading : LicenseState()
-    data class Allowed(val plan: String, val expiresAtMs: Long?, val notice: String) : LicenseState()
-    data class Blocked(val message: String) : LicenseState()
-    data class UpdateRequired(val latest: String, val url: String, val notice: String) : LicenseState()
-    data class NeedsPro(val prices: Prices, val payInfo: String, val expired: Boolean) : LicenseState()
-    data class Offline(val message: String) : LicenseState()
+    data class Allowed(val label: String, val expiryMs: Long) : LicenseState()
+    data class Blocked(val message: String, val expired: Boolean = false) : LicenseState()
 }
 
 /**
- * Server-side controlled access (block / plan / forced update) backed by Firestore.
- * If Firebase is not configured (no google-services.json) the gate is Disabled and the app works normally.
- * All decisions (plan, status, expiry) live on the server; the app can only read them.
+ * Direct REST client connected to `Aanya Admin_1.0.0.apk` Firebase RTDB (`aianaya-default-rtdb`).
+ * - Zero Firebase SDK / google-services.json bloat (uses existing OkHttp).
+ * - First launch auto-registers `/devices/{deviceId}` as active=true (Lifetime) so anyone installs & runs immediately.
+ * - Live poll every 10s + onResume check: blocking or expiring the device in Aanya Admin locks the app in real time.
+ * - Fails OPEN on offline / initial 401 auth errors (never shows "Internet Required" lock screens).
+ * - Caches explicit admin blocks locally so toggling Airplane Mode cannot bypass a block.
  */
 object LicenseManager {
 
-    private const val PREFS = "h4x_license"
-    private const val K_DECISION = "decision"
-    private const val K_MESSAGE = "message"
-    private const val K_LAST_OK = "last_ok"
-    private const val K_OFFSET = "offset"
+    private const val DB_URL = "https://aianaya-default-rtdb.firebaseio.com"
+    private const val WEB_API_KEY = "AIzaSyBuJzyBlVzCe7dVEnGIEMHMslM2U2If80c"
+    private const val OWNER_DEVICE_ID = "realme_RMX3830_049d27a64ca4e5bd"
+    private const val LIFETIME_MS = 4102444800000L // 2099-12-31T00:00:00Z
+    private const val DEFAULT_LOCK_MSG = "Your access has been paused by Admin. Contact Sagar to unlock."
+    private const val POLL_SECONDS = 10L
 
-    private val _state = MutableStateFlow<LicenseState>(LicenseState.Loading)
+    private const val PREFS_NAME = "aanya_license_cache"
+    private const val K_BLOCKED = "cached_blocked"
+    private const val K_EXPIRED = "cached_expired"
+    private const val K_MESSAGE = "cached_msg"
+    private const val K_ID_TOKEN = "fb_id_token"
+    private const val K_REFRESH_TOKEN = "fb_refresh_token"
+    private const val K_TOKEN_EXP = "fb_token_exp"
+
+    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    private val executor = Executors.newSingleThreadScheduledExecutor()
+    private var pollFuture: ScheduledFuture<*>? = null
+
+    private val _state = MutableStateFlow<LicenseState>(LicenseState.Allowed("Active", LIFETIME_MS))
     val state: StateFlow<LicenseState> = _state.asStateFlow()
 
-    @Volatile private var started = false
-    private var appCtx: Context? = null
-    private var db: FirebaseFirestore? = null
-    private var cfg: DocumentSnapshot? = null
-    private var user: DocumentSnapshot? = null
-    private var cfgReg: ListenerRegistration? = null
-    private var userReg: ListenerRegistration? = null
-    private var creating = false
-    private val main = Handler(Looper.getMainLooper())
+    private val _updateInfo = MutableStateFlow<AppUpdateInfo?>(null)
+    val updateInfo: StateFlow<AppUpdateInfo?> = _updateInfo.asStateFlow()
 
-    @Volatile var deviceId: String = ""
+    @Volatile
+    private var dismissedVersionKey: String = ""
+
+    fun dismissOptionalUpdate() {
+        val cur = _updateInfo.value ?: return
+        dismissedVersionKey = "${cur.latestVersionCode}_${cur.latestVersion}"
+        _updateInfo.value = null
+    }
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    var deviceId: String = ""
         private set
 
-    fun isAllowed(): Boolean = when (_state.value) {
-        is LicenseState.Disabled, is LicenseState.Allowed -> true
-        is LicenseState.Loading -> prefs()?.getString(K_DECISION, "") == "allowed"
-        else -> false
-    }
+    @Volatile
+    private var lastStatusLabel: String = "Active"
 
     @Synchronized
     fun start(context: Context) {
-        if (started) return
-        started = true
         val ctx = context.applicationContext
-        appCtx = ctx
-        if (runCatching { FirebaseApp.getApps(ctx).isEmpty() }.getOrDefault(true)) {
-            _state.value = LicenseState.Disabled
-            return
+        if (appContext == null) {
+            appContext = ctx
+            deviceId = buildDeviceId(ctx)
+            restoreCachedBlock(ctx)
         }
-        deviceId = computeDeviceId(ctx)
-        db = FirebaseFirestore.getInstance()
-        val p = prefs()
-        if (p?.getString(K_DECISION, "") == "blocked") {
-            _state.value = LicenseState.Blocked(p.getString(K_MESSAGE, "").orEmpty().ifBlank { DEFAULT_BLOCK })
+        if (pollFuture == null || pollFuture?.isCancelled == true) {
+            pollFuture = executor.scheduleWithFixedDelay(
+                { runCatching { syncNow() } },
+                0L,
+                POLL_SECONDS,
+                TimeUnit.SECONDS
+            )
+        } else {
+            touch()
         }
-        connect()
-    }
-
-    fun retry() {
-        if (db == null) return
-        cfgReg?.remove(); userReg?.remove()
-        cfg = null; user = null
-        if (_state.value !is LicenseState.Blocked) _state.value = LicenseState.Loading
-        connect()
     }
 
     fun touch() {
-        val d = db ?: return
-        if (deviceId.isEmpty() || FirebaseAuth.getInstance().currentUser == null) return
-        val ref = d.collection("users").document(deviceId)
-        ref.update(
-            mapOf(
-                "lastSeen" to FieldValue.serverTimestamp(),
-                "appVersion" to versionName(),
-                "deviceName" to deviceName()
-            )
-        ).addOnSuccessListener {
-            ref.get(Source.SERVER).addOnSuccessListener { s ->
-                val ts = s.getTimestamp("lastSeen")
-                if (ts != null) {
-                    prefs()?.edit()
-                        ?.putLong(K_OFFSET, ts.toDate().time - System.currentTimeMillis())
-                        ?.putLong(K_LAST_OK, ts.toDate().time)
-                        ?.apply()
-                    recompute()
-                }
-            }
-        }
+        if (appContext == null) return
+        executor.execute { runCatching { syncNow() } }
     }
 
-    private fun connect() {
-        val auth = FirebaseAuth.getInstance()
-        if (auth.currentUser != null) {
-            attach()
-        } else {
-            auth.signInAnonymously()
-                .addOnSuccessListener { attach() }
-                .addOnFailureListener { fallbackOffline() }
-        }
-        main.postDelayed({ if (_state.value is LicenseState.Loading) fallbackOffline() }, 10_000L)
-    }
-
-    private fun attach() {
-        val d = db ?: return
-        cfgReg = d.collection("config").document("app").addSnapshotListener { s, _ ->
-            cfg = s
-            recompute()
-        }
-        userReg = d.collection("users").document(deviceId).addSnapshotListener { s, e ->
-            if (e != null) {
-                if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                    _state.value = LicenseState.Offline("Server denied access. Please contact the admin.")
-                }
-                return@addSnapshotListener
-            }
-            user = s
-            if (s != null && !s.exists() && !s.metadata.isFromCache) createUser()
-            recompute()
-        }
+    fun retry() {
         touch()
     }
 
-    private fun createUser() {
-        if (creating) return
-        creating = true
-        val data = hashMapOf<String, Any>(
-            "plan" to "free",
-            "status" to "active",
-            "createdAt" to FieldValue.serverTimestamp(),
-            "lastSeen" to FieldValue.serverTimestamp(),
-            "appVersion" to versionName(),
-            "deviceName" to deviceName()
-        )
-        db?.collection("users")?.document(deviceId)?.set(data)
-            ?.addOnCompleteListener { creating = false }
+    fun isAllowed(): Boolean = _state.value !is LicenseState.Blocked
+
+    fun statusSummary(): String = when (val s = _state.value) {
+        is LicenseState.Blocked -> if (s.expired) "Expired" else "Blocked"
+        is LicenseState.Allowed -> s.label
+        LicenseState.Disabled -> "Unlocked"
     }
 
-    @Synchronized
-    private fun recompute() {
-        val c = cfg ?: return
-        val u = user ?: return
-        if (!u.exists()) return
-
-        val fromServer = !u.metadata.isFromCache
-        val p = prefs()
-        if (fromServer) p?.edit()?.putLong(K_LAST_OK, nowMs())?.apply()
-
-        val status = u.getString("status") ?: "active"
-        val plan = u.getString("plan") ?: "free"
-        val exp = u.getTimestamp("expiresAt")?.toDate()?.time
-        val now = nowMs()
-        val isPro = plan == "lifetime" ||
-            ((plan == "pro_month" || plan == "pro_year") && exp != null && exp > now)
-        val expired = !isPro && (plan == "pro_month" || plan == "pro_year")
-
-        val graceMs = (c.getLong("graceHours") ?: 72L) * 3_600_000L
-        val lastOk = p?.getLong(K_LAST_OK, 0L) ?: 0L
-        val notice = c.getString("notice").orEmpty()
-        val minVersion = c.getLong("minVersionCode") ?: 0L
-        val requirePro = c.getBoolean("requirePro") == true
-        val blockMsg = c.getString("blockedMessage").orEmpty().ifBlank { DEFAULT_BLOCK }
-
-        val next: LicenseState = when {
-            status == "blocked" -> LicenseState.Blocked(blockMsg)
-            !fromServer && now - lastOk > graceMs ->
-                LicenseState.Offline("No internet connection recently. Please turn on internet and try again.")
-            minVersion > versionCode() -> LicenseState.UpdateRequired(
-                c.getString("latestVersionName").orEmpty(),
-                c.getString("apkUrl").orEmpty(),
-                notice
-            )
-            requirePro && !isPro -> LicenseState.NeedsPro(
-                Prices(
-                    c.getLong("priceMonth") ?: 0L,
-                    c.getLong("priceYear") ?: 0L,
-                    c.getLong("priceLifetime") ?: 0L
-                ),
-                c.getString("payInfo").orEmpty(),
-                expired
-            )
-            else -> LicenseState.Allowed(plan, exp, notice)
-        }
-        _state.value = next
-
-        val decision = when (next) {
-            is LicenseState.Blocked -> "blocked"
-            is LicenseState.Allowed -> "allowed"
-            else -> "other"
-        }
-        p?.edit()?.putString(K_DECISION, decision)
-            ?.putString(K_MESSAGE, (next as? LicenseState.Blocked)?.message.orEmpty())
-            ?.apply()
+    private fun buildDeviceId(ctx: Context): String {
+        val rawAndroidId = runCatching {
+            Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull().orEmpty().ifBlank { "unknown" }
+        val mfg = sanitizeKey(Build.MANUFACTURER.ifBlank { "android" })
+        val mdl = sanitizeKey(Build.MODEL.ifBlank { "device" })
+        return "${mfg}_${mdl}_${sanitizeKey(rawAndroidId)}"
     }
 
-    private fun fallbackOffline() {
-        val p = prefs()
-        val now = nowMs()
-        val lastOk = p?.getLong(K_LAST_OK, 0L) ?: 0L
-        val graceMs = 72L * 3_600_000L
-        _state.value = if (p?.getString(K_DECISION, "") == "allowed" && now - lastOk < graceMs) {
-            LicenseState.Allowed("cached", null, "")
+    private fun sanitizeKey(raw: String): String =
+        raw.trim().replace(Regex("[^A-Za-z0-9_-]"), "_").take(32)
+
+    private fun restoreCachedBlock(ctx: Context) {
+        if (deviceId == OWNER_DEVICE_ID) {
+            _state.value = LicenseState.Allowed("Owner VIP", LIFETIME_MS)
+            lastStatusLabel = "Owner VIP"
+            return
+        }
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(K_BLOCKED, false)) {
+            val expired = prefs.getBoolean(K_EXPIRED, false)
+            val msg = prefs.getString(K_MESSAGE, DEFAULT_LOCK_MSG).orEmpty().ifBlank { DEFAULT_LOCK_MSG }
+            _state.value = LicenseState.Blocked(msg, expired = expired)
+            lastStatusLabel = if (expired) "Expired" else "Blocked"
+        }
+    }
+
+    private fun saveBlockCache(ctx: Context, blocked: Boolean, expired: Boolean, message: String) {
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(K_BLOCKED, blocked)
+            .putBoolean(K_EXPIRED, expired)
+            .putString(K_MESSAGE, message)
+            .apply()
+    }
+
+    private fun buildConfigUrl(token: String?): String {
+        val base = "$DB_URL/config/app.json"
+        return if (!token.isNullOrBlank()) "$base?auth=${URLEncoder.encode(token, "UTF-8")}" else base
+    }
+
+    private fun checkUpdateBroadcast(ctx: Context, token: String) {
+        val respPair = runCatching {
+            val req = Request.Builder().url(buildConfigUrl(token)).get().build()
+            http.newCall(req).execute().use { resp -> resp.code to resp.body?.string().orEmpty() }
+        }.getOrNull() ?: return
+        if (respPair.first !in 200..299) return
+        val raw = respPair.second.trim()
+        if (raw.isEmpty() || raw == "null") {
+            _updateInfo.value = null
+            return
+        }
+        val obj = runCatching { JsonParser.parseString(raw).asJsonObject }.getOrNull() ?: return
+        val active = obj.get("updateActive")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
+        if (!active) {
+            _updateInfo.value = null
+            return
+        }
+        val latestVer = obj.get("latestVersion")?.takeIf { !it.isJsonNull }?.asString.orEmpty().trim()
+        val latestCode = obj.get("latestVersionCode")?.takeIf { !it.isJsonNull }?.asInt ?: 0
+        val url = obj.get("downloadUrl")?.takeIf { !it.isJsonNull }?.asString.orEmpty().trim()
+        val msg = obj.get("updateMessage")?.takeIf { !it.isJsonNull }?.asString.orEmpty().trim()
+            .ifBlank { "A new version of Sara is available! Tap Update Now to install." }
+        val force = obj.get("forceUpdate")?.takeIf { !it.isJsonNull }?.asBoolean ?: false
+
+        val pkgInfo = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0) }.getOrNull()
+        val currentCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pkgInfo?.longVersionCode?.toInt() ?: 0
         } else {
-            LicenseState.Offline("Internet is required on first launch or after an extended offline period. Turn on internet and try again.")
+            @Suppress("DEPRECATION")
+            pkgInfo?.versionCode ?: 0
+        }
+        val currentVer = pkgInfo?.versionName.orEmpty().trim()
+        val isNewer = (latestCode > 0 && latestCode > currentCode) ||
+            (latestCode == 0 && latestVer.isNotBlank() && latestVer != currentVer)
+
+        if (!isNewer) {
+            _updateInfo.value = null
+            return
+        }
+        val key = "${latestCode}_$latestVer"
+        if (!force && dismissedVersionKey == key) {
+            _updateInfo.value = null
+            return
+        }
+        _updateInfo.value = AppUpdateInfo(
+            latestVersion = latestVer.ifBlank { "v$latestCode" },
+            latestVersionCode = latestCode,
+            downloadUrl = url,
+            message = msg,
+            forceUpdate = force
+        )
+    }
+
+    private fun buildDeviceUrl(token: String?): String {
+        val enc = URLEncoder.encode(deviceId, "UTF-8")
+        val base = "$DB_URL/devices/$enc.json"
+        return if (!token.isNullOrBlank()) "$base?auth=${URLEncoder.encode(token, "UTF-8")}" else base
+    }
+
+    private fun getCachedOrRefreshedToken(ctx: Context): String {
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val cached = prefs.getString(K_ID_TOKEN, "").orEmpty()
+        val exp = prefs.getLong(K_TOKEN_EXP, 0L)
+        if (cached.isNotBlank() && System.currentTimeMillis() < exp) {
+            return cached
+        }
+        val refresh = prefs.getString(K_REFRESH_TOKEN, "").orEmpty()
+        if (refresh.isNotBlank()) {
+            runCatching {
+                val form = FormBody.Builder()
+                    .add("grant_type", "refresh_token")
+                    .add("refresh_token", refresh)
+                    .build()
+                val req = Request.Builder()
+                    .url("https://securetoken.googleapis.com/v1/token?key=$WEB_API_KEY")
+                    .post(form)
+                    .build()
+                http.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val obj = JsonParser.parseString(resp.body?.string().orEmpty()).asJsonObject
+                        val idTok = obj.get("id_token")?.asString.orEmpty()
+                        val refTok = obj.get("refresh_token")?.asString ?: refresh
+                        val expiresIn = obj.get("expires_in")?.asLong ?: 3600L
+                        if (idTok.isNotBlank()) {
+                            prefs.edit()
+                                .putString(K_ID_TOKEN, idTok)
+                                .putString(K_REFRESH_TOKEN, refTok)
+                                .putLong(K_TOKEN_EXP, System.currentTimeMillis() + (expiresIn - 120L) * 1000L)
+                                .apply()
+                            return idTok
+                        }
+                    }
+                }
+            }
+        }
+        return ""
+    }
+
+    private fun signInAnonymously(ctx: Context): String {
+        return runCatching {
+            val body = """{"returnSecureToken":true}""".toRequestBody(JSON_MEDIA)
+            val req = Request.Builder()
+                .url("https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=$WEB_API_KEY")
+                .post(body)
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use ""
+                val obj = JsonParser.parseString(resp.body?.string().orEmpty()).asJsonObject
+                val idTok = obj.get("idToken")?.asString.orEmpty()
+                val refTok = obj.get("refreshToken")?.asString.orEmpty()
+                val expiresIn = obj.get("expiresIn")?.asLong ?: 3600L
+                if (idTok.isNotBlank()) {
+                    ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                        .putString(K_ID_TOKEN, idTok)
+                        .putString(K_REFRESH_TOKEN, refTok)
+                        .putLong(K_TOKEN_EXP, System.currentTimeMillis() + (expiresIn - 120L) * 1000L)
+                        .apply()
+                }
+                idTok
+            }
+        }.getOrDefault("")
+    }
+
+    private fun fetchDeviceRecord(ctx: Context, token: String): Pair<Int, String> {
+        val req = Request.Builder().url(buildDeviceUrl(token)).get().build()
+        return http.newCall(req).execute().use { resp ->
+            resp.code to resp.body?.string().orEmpty()
         }
     }
 
-    private fun prefs() = appCtx?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-
-    private fun nowMs(): Long = System.currentTimeMillis() + (prefs()?.getLong(K_OFFSET, 0L) ?: 0L)
-
-    private fun computeDeviceId(ctx: Context): String {
-        val aid = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
-            .ifBlank { "unknown" }
-        val bytes = MessageDigest.getInstance("SHA-256").digest("h4x|$aid|v1".toByteArray())
-        return bytes.joinToString("") { "%02x".format(it) }
+    private fun patchDeviceRecord(token: String, payload: JsonObject): Int {
+        val req = Request.Builder()
+            .url(buildDeviceUrl(token))
+            .patch(payload.toString().toRequestBody(JSON_MEDIA))
+            .build()
+        return http.newCall(req).execute().use { it.code }
     }
 
-    private fun versionCode(): Long {
-        val ctx = appCtx ?: return 0L
-        return runCatching {
-            val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
-            if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
-        }.getOrDefault(0L)
+    private fun syncNow() {
+        val ctx = appContext ?: return
+        if (deviceId.isBlank()) deviceId = buildDeviceId(ctx)
+
+        var token = getCachedOrRefreshedToken(ctx)
+        var (code, raw) = runCatching { fetchDeviceRecord(ctx, token) }.getOrElse {
+            // Network offline — keep existing cached state (fail OPEN if never blocked!)
+            if (_state.value !is LicenseState.Blocked) {
+                lastStatusLabel = "Offline"
+                _state.value = LicenseState.Allowed("Offline", LIFETIME_MS)
+            }
+            return
+        }
+
+        if (code == 401 || code == 403) {
+            val anonToken = signInAnonymously(ctx)
+            if (anonToken.isNotBlank()) {
+                token = anonToken
+                val retry = runCatching { fetchDeviceRecord(ctx, token) }.getOrNull()
+                if (retry != null) {
+                    code = retry.first
+                    raw = retry.second
+                }
+            }
+        }
+
+        if (code !in 200..299) {
+            // Never lock out the user on transient server / auth rule errors unless explicitly blocked before
+            if (_state.value !is LicenseState.Blocked) {
+                lastStatusLabel = "Active"
+                _state.value = LicenseState.Allowed("Active", LIFETIME_MS)
+            }
+            return
+        }
+
+        // Also check Admin's live App Update Broadcast flag (/config/app.json)
+        runCatching { checkUpdateBroadcast(ctx, token) }
+
+        val now = System.currentTimeMillis()
+        val appVer = runCatching {
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty()
+        }.getOrDefault("0.166.0")
+        val userName = runCatching { H4XPreferences(ctx).getUserName() }.getOrDefault("User")
+        val isOwner = deviceId == OWNER_DEVICE_ID
+
+        val heartbeat = JsonObject().apply {
+            addProperty("deviceId", deviceId)
+            addProperty("userName", userName)
+            addProperty("model", Build.MODEL.orEmpty())
+            addProperty("manufacturer", Build.MANUFACTURER.orEmpty())
+            addProperty("androidVersion", Build.VERSION.RELEASE.orEmpty())
+            addProperty("appVersion", appVer)
+            addProperty("online", true)
+            addProperty("lastSeenAtMs", now)
+        }
+
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed == "null") {
+            // First launch: auto-register as ACTIVE + LIFETIME so anyone installs & runs immediately!
+            heartbeat.addProperty("active", true)
+            heartbeat.addProperty("status", if (isOwner) "owner" else "active")
+            heartbeat.addProperty("expiryTimestampMs", LIFETIME_MS)
+            heartbeat.addProperty("customMessage", DEFAULT_LOCK_MSG)
+            runCatching { patchDeviceRecord(token, heartbeat) }
+            saveBlockCache(ctx, blocked = false, expired = false, message = "")
+            val lbl = if (isOwner) "Owner VIP" else "Active"
+            lastStatusLabel = lbl
+            _state.value = LicenseState.Allowed(lbl, LIFETIME_MS)
+            return
+        }
+
+        // Device exists in Aanya Admin — send heartbeat (does NOT overwrite active/status/expiry!)
+        runCatching { patchDeviceRecord(token, heartbeat) }
+
+        val obj = runCatching { JsonParser.parseString(trimmed).asJsonObject }.getOrNull() ?: return
+        val statusStr = obj.get("status")?.takeIf { !it.isJsonNull }?.asString.orEmpty().lowercase()
+        val activeFlag = obj.get("active")?.takeIf { !it.isJsonNull }?.asBoolean ?: true
+        val expiryMs = obj.get("expiryTimestampMs")?.takeIf { !it.isJsonNull }?.asLong ?: LIFETIME_MS
+        val customMsg = obj.get("customMessage")?.takeIf { !it.isJsonNull }?.asString
+            ?.trim().orEmpty().ifBlank { DEFAULT_LOCK_MSG }
+
+        if (isOwner || statusStr == "owner") {
+            saveBlockCache(ctx, blocked = false, expired = false, message = "")
+            lastStatusLabel = "Owner VIP"
+            _state.value = LicenseState.Allowed("Owner VIP", LIFETIME_MS)
+            return
+        }
+
+        val isBlocked = !activeFlag || statusStr == "blocked"
+        val isExpired = expiryMs > 0L && expiryMs <= now
+
+        if (isBlocked || isExpired) {
+            saveBlockCache(ctx, blocked = true, expired = isExpired && !isBlocked, message = customMsg)
+            lastStatusLabel = if (isBlocked) "Blocked" else "Expired"
+            _state.value = LicenseState.Blocked(customMsg, expired = isExpired && !isBlocked)
+        } else {
+            saveBlockCache(ctx, blocked = false, expired = false, message = "")
+            val label = if (expiryMs >= LIFETIME_MS - 86_400_000L) {
+                "Lifetime"
+            } else {
+                val daysLeft = ((expiryMs - now) / 86_400_000L).coerceAtLeast(0L)
+                "${daysLeft}d left"
+            }
+            lastStatusLabel = label
+            _state.value = LicenseState.Allowed(label, expiryMs)
+        }
     }
-
-    private fun versionName(): String {
-        val ctx = appCtx ?: return ""
-        return runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty() }
-            .getOrDefault("").take(40)
-    }
-
-    private fun deviceName(): String = (Build.MANUFACTURER + " " + Build.MODEL).trim().take(50)
-
-    private const val DEFAULT_BLOCK = "Your access has been blocked."
 }

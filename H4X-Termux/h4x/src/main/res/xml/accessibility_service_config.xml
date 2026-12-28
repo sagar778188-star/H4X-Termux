@@ -7,4 +7,5 @@
     android:canRetrieveWindowContent="true"
     android:canTakeScreenshot="true"
     android:description="@string/accessibility_service_description"
-    android:notificationTimeout="200" />
+    android:notificationTimeout="200"
+    android:settingsActivity="com.h4x.assistant.MainActivity" />

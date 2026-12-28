@@ -314,8 +314,8 @@ class GeminiLiveClient(
                 addProperty("disabled", false)
                 addProperty("startOfSpeechSensitivity", "START_SENSITIVITY_LOW")
                 addProperty("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH")
-                addProperty("prefixPaddingMs", 60)
-                addProperty("silenceDurationMs", 380)
+                addProperty("prefixPaddingMs", 50)
+                addProperty("silenceDurationMs", 360)
             }
             add("realtimeInputConfig", JsonObject().apply {
                 add("automaticActivityDetection", vad)

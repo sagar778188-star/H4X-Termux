@@ -82,7 +82,9 @@ class MainActivity : ComponentActivity() {
         VOICE_LOCK,
         MEMORY,
         LOCAL_MODEL,
-        CALL_HANDLING
+        CALL_HANDLING,
+        WALLPAPERS,
+        PLUGINS
     }
 
     private lateinit var controller: H4XController
@@ -110,18 +112,29 @@ class MainActivity : ComponentActivity() {
                 requestStartupPermissions()
             }
             val isDarkTheme by controller.prefs.isDarkThemeFlow.collectAsState()
+            val useCursiveFont by controller.prefs.useCursiveFontFlow.collectAsState()
             val echoGuardEnabled by controller.prefs.echoGuardFlow.collectAsState()
             val visionEnabled by controller.prefs.visionEnabledFlow.collectAsState()
             val orbState by controller.orbState.collectAsState()
             val audioLevel by controller.audioLevel.collectAsState()
             val hasApiKey by controller.prefs.hasApiKeyFlow.collectAsState()
             val maskedKey by controller.prefs.maskedApiKeyFlow.collectAsState()
+            val maskedKey1 by controller.prefs.maskedApiKey1Flow.collectAsState()
+            val maskedKey2 by controller.prefs.maskedApiKey2Flow.collectAsState()
+            val apiKey1Enabled by controller.prefs.apiKey1EnabledFlow.collectAsState()
+            val apiKey2Enabled by controller.prefs.apiKey2EnabledFlow.collectAsState()
+            val aiEngineMode by controller.prefs.aiEngineModeFlow.collectAsState()
+            val licenseState by LicenseManager.state.collectAsState()
+            val licenseSummary = remember(licenseState) { LicenseManager.statusSummary() }
             val userName by controller.prefs.userNameFlow.collectAsState()
             val selectedVoice by controller.prefs.voiceFlow.collectAsState()
             val wakeWordEnabled by controller.prefs.wakeWordEnabledFlow.collectAsState()
             val floatingOverlayEnabled by controller.prefs.floatingOverlayEnabledFlow.collectAsState()
             val talkMode by controller.prefs.personaModeFlow.collectAsState()
             val isDark by controller.prefs.isDarkThemeFlow.collectAsState()
+            val wallpaperId by controller.prefs.wallpaperIdFlow.collectAsState()
+            val wallpaperMotion by controller.prefs.wallpaperMotionFlow.collectAsState()
+            val customWallpaperUri by controller.prefs.customWallpaperUriFlow.collectAsState()
             val inSession by controller.inLiveSession.collectAsState()
             val micMuted by controller.micMuted.collectAsState()
             val chatEntries by controller.chatEntries.collectAsState()
@@ -135,18 +148,23 @@ class MainActivity : ComponentActivity() {
 
             BackHandler(enabled = route != Route.HOME) {
                 route = when (route) {
-                    Route.API_KEY, Route.NAME_ENTRY, Route.VOICE_PICKER, Route.ACCESSIBILITY_EXPLAINER, Route.TERMUX_SETUP, Route.ACCOUNTS, Route.VOICE_LOCK, Route.MEMORY, Route.LOCAL_MODEL, Route.CALL_HANDLING -> Route.SETTINGS
+                    Route.API_KEY, Route.NAME_ENTRY, Route.VOICE_PICKER, Route.ACCESSIBILITY_EXPLAINER, Route.TERMUX_SETUP, Route.ACCOUNTS, Route.VOICE_LOCK, Route.MEMORY, Route.LOCAL_MODEL, Route.CALL_HANDLING, Route.WALLPAPERS, Route.PLUGINS -> Route.SETTINGS
                     Route.NOTES -> Route.ACCOUNTS
                     Route.SETTINGS -> Route.HOME
                     Route.HOME -> Route.HOME
                 }
             }
 
-            H4XTheme(isDark = isDarkTheme) {
+            H4XTheme(isDark = isDarkTheme, useCursive = useCursiveFont) {
                 LicenseGate {
                 Box(modifier = Modifier.fillMaxSize()) {
                     val wallpaperScrimAlpha = 0f
-                    LiveWallpaperBackground(scrimAlpha = wallpaperScrimAlpha)
+                    LiveWallpaperBackground(
+                        scrimAlpha = wallpaperScrimAlpha,
+                        wallpaperId = wallpaperId,
+                        motionEnabled = wallpaperMotion,
+                        customUri = customWallpaperUri
+                    )
                     AnimatedContent(
                         targetState = route,
                         transitionSpec = {
@@ -166,6 +184,11 @@ class MainActivity : ComponentActivity() {
                                 visionEnabled = visionEnabled,
                                 voiceGenderLabel = H4XConstants.voiceGenderLabel(selectedVoice),
                                 talkMode = talkMode,
+                                userName = userName,
+                                licenseLabel = licenseSummary,
+                                apiSummary = maskedKey,
+                                engineMode = aiEngineMode,
+                                useCursiveFont = useCursiveFont,
                                 chatEntries = chatEntries,
                                 transientError = transientError,
                                 speakerVerdict = speakerVerdict,
@@ -184,18 +207,29 @@ class MainActivity : ComponentActivity() {
                                     controller.setVoiceGender(!currentlyFemale)
                                 },
                                 onToggleTalkMode = { controller.togglePersonaMode() },
+                                onSelectEngineMode = { mode -> controller.prefs.setAiEngineMode(mode) },
+                                onToggleFontStyle = { controller.prefs.setCursiveFontEnabled(!useCursiveFont) },
                                 onSendTextOrLink = { text -> controller.submitUserTextOrLink(text) },
                                 onClearChat = { controller.clearChatHistory() },
-                                onOpenSettings = { route = Route.SETTINGS }
+                                onOpenSettings = { route = Route.SETTINGS },
+                                onOpenApiKeys = { route = Route.API_KEY },
+                                onOpenPhoneControl = { route = Route.ACCESSIBILITY_EXPLAINER }
                             )
 
                             Route.SETTINGS -> SettingsScreen(
                                 maskedApiKey = maskedKey,
+                                maskedApiKey1 = maskedKey1,
+                                maskedApiKey2 = maskedKey2,
+                                apiKey1Enabled = apiKey1Enabled,
+                                apiKey2Enabled = apiKey2Enabled,
+                                onToggleApiKey1 = { controller.prefs.setApiKey1Enabled(it) },
+                                onToggleApiKey2 = { controller.prefs.setApiKey2Enabled(it) },
                                 userName = userName,
                                 selectedVoice = selectedVoice,
                                 wakeWordEnabled = wakeWordEnabled,
                                 floatingOverlayEnabled = floatingOverlayEnabled,
                                 isDarkTheme = isDarkTheme,
+                                useCursiveFont = useCursiveFont,
                                 onBack = { route = Route.HOME },
                                 onOpenApiKey = { route = Route.API_KEY },
                                 onOpenNameEntry = { route = Route.NAME_ENTRY },
@@ -217,6 +251,9 @@ class MainActivity : ComponentActivity() {
                                 onToggleTheme = { dark ->
                                     controller.prefs.setDarkTheme(dark)
                                 },
+                                onToggleFontStyle = { cursive ->
+                                    controller.prefs.setCursiveFontEnabled(cursive)
+                                },
                                 onOpenPhoneControlExplainer = {
                                     route = Route.ACCESSIBILITY_EXPLAINER
                                 },
@@ -229,18 +266,29 @@ class MainActivity : ComponentActivity() {
                                 onOpenMemory = { route = Route.MEMORY },
                                 onOpenLocalModel = { route = Route.LOCAL_MODEL },
                                 onOpenCallHandling = { route = Route.CALL_HANDLING },
+                                onOpenWallpapers = { route = Route.WALLPAPERS },
+                                onOpenPlugins = { route = Route.PLUGINS },
                                 onPersonaModeChanged = { mode -> controller.setPersonaMode(mode) },
                                 onRequestCallPermissions = { requestCallPermissionsIfNeeded() }
                             )
 
                             Route.API_KEY -> ApiKeyEntryView(
-                                initialKey = controller.prefs.getApiKey().orEmpty(),
-                                onSave = { key ->
-                                    controller.prefs.setApiKey(key)
+                                initialKey1 = controller.prefs.getApiKey1().orEmpty(),
+                                initialKey2 = controller.prefs.getApiKey2().orEmpty(),
+                                initialEnabled1 = controller.prefs.isApiKey1Enabled(),
+                                initialEnabled2 = controller.prefs.isApiKey2Enabled(),
+                                onSave = { key1, en1, key2, en2 ->
+                                    controller.prefs.setApiKey1(key1)
+                                    controller.prefs.setApiKey1Enabled(en1)
+                                    controller.prefs.setApiKey2(key2)
+                                    controller.prefs.setApiKey2Enabled(en2)
                                     route = Route.SETTINGS
                                 },
-                                onClear = {
-                                    controller.prefs.clearApiKey()
+                                onClear1 = {
+                                    controller.prefs.clearApiKey1()
+                                },
+                                onClear2 = {
+                                    controller.prefs.clearApiKey2()
                                 },
                                 onCancel = { route = Route.SETTINGS }
                             )
@@ -297,6 +345,15 @@ class MainActivity : ComponentActivity() {
                                     route = Route.HOME
                                     controller.submitUserTextOrLink(spokenPrompt)
                                 }
+                            )
+
+                            Route.WALLPAPERS -> com.h4x.assistant.ui.settings.WallpaperPickerScreen(
+                                prefs = controller.prefs,
+                                onBack = { route = Route.SETTINGS }
+                            )
+
+                            Route.PLUGINS -> com.h4x.assistant.ui.settings.PluginsScreen(
+                                onBack = { route = Route.SETTINGS }
                             )
                         }
                     }
@@ -369,7 +426,83 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIncomingShareIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
+        if (intent == null) return
+        if (intent.getBooleanExtra("open_plugins", false)) {
+            intent.removeExtra("open_plugins")
+            com.h4x.assistant.data.PluginStudioBridge.triggerOpenPluginsInPlace()
+            return
+        }
+        if (intent.action != Intent.ACTION_SEND) return
+        val mime = intent.type.orEmpty().lowercase()
+        val streamUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+        val pm = com.h4x.assistant.data.PluginManager.get(applicationContext)
+
+        if (streamUri != null && mime.startsWith("video/")) {
+            com.h4x.assistant.data.PluginStudioBridge.triggerOpenPluginsInPlace("chat")
+            com.h4x.assistant.data.PluginStudioBridge.addChatBubble(
+                com.h4x.assistant.data.PluginStudioBridge.BubbleRole.STATUS,
+                "Loading shared video…",
+                "VIDEO"
+            )
+            Thread {
+                kotlinx.coroutines.runBlocking {
+                    val staged = pm.stageMediaUriForTermux(streamUri)
+                    staged.fold(
+                        onSuccess = { path ->
+                            com.h4x.assistant.data.PluginStudioBridge.setVideoPath(path)
+                            com.h4x.assistant.data.PluginStudioBridge.addChatBubble(
+                                com.h4x.assistant.data.PluginStudioBridge.BubbleRole.SARA,
+                                "Video attached! What should I do? (e.g. Make 9:16 Reel, Trim 0 15, Cyberpunk Filter, Speed 1.5, Make Thumbnail)",
+                                "VIDEO READY",
+                                outputPath = path
+                            )
+                        },
+                        onFailure = { e ->
+                            com.h4x.assistant.data.PluginStudioBridge.addChatBubble(
+                                com.h4x.assistant.data.PluginStudioBridge.BubbleRole.STATUS,
+                                "Video load failed: ${e.message}",
+                                "ERROR",
+                                isError = true
+                            )
+                        }
+                    )
+                }
+            }.start()
+            return
+        }
+
+        if (streamUri != null && mime.contains("zip")) {
+            com.h4x.assistant.data.PluginStudioBridge.triggerOpenPluginsInPlace("chat")
+            Thread {
+                kotlinx.coroutines.runBlocking {
+                    val res = pm.importFromUri(streamUri)
+                    res.fold(
+                        onSuccess = { ids ->
+                            com.h4x.assistant.data.PluginStudioBridge.addChatBubble(
+                                com.h4x.assistant.data.PluginStudioBridge.BubbleRole.SARA,
+                                "Installed plugin(s): ${ids.joinToString(", ")}. Ready to use!",
+                                "PLUGIN"
+                            )
+                        },
+                        onFailure = { e ->
+                            com.h4x.assistant.data.PluginStudioBridge.addChatBubble(
+                                com.h4x.assistant.data.PluginStudioBridge.BubbleRole.STATUS,
+                                "Import failed: ${e.message}",
+                                "ERROR",
+                                isError = true
+                            )
+                        }
+                    )
+                }
+            }.start()
+            return
+        }
+
         val shared = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
         if (shared.isNotEmpty()) {
             controller.submitUserTextOrLink(shared)
