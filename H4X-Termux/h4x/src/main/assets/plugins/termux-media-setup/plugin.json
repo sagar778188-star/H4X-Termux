@@ -1,0 +1,14 @@
+{
+  "id": "termux-media-setup",
+  "name": "Termux Media Setup",
+  "version": "1.0.0",
+  "category": "SETUP",
+  "description": "One-tap installer & health check for ffmpeg, python, yt-dlp, and pillow inside Termux so all video/subtitle/thumbnail plugins work smoothly.",
+  "triggers": ["setup video", "install ffmpeg", "media tools", "setup plugins"],
+  "packages": ["ffmpeg", "python", "yt-dlp"],
+  "entryScript": "scripts/setup_media_tools.sh",
+  "actions": [
+    "install",
+    "check"
+  ]
+}

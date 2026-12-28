@@ -101,6 +101,10 @@ class LiveVoiceSession(
     @Volatile
     private var reconnectCount = 0
     @Volatile
+    private var activeKeyIndex = 0
+    @Volatile
+    private var triedKeyIndices = mutableSetOf<Int>()
+    @Volatile
     private var setupCompleted = false
     @Volatile
     private var pendingToolScreenshot: ByteArray? = null
@@ -134,12 +138,15 @@ class LiveVoiceSession(
 
     fun start() {
         if (!active.compareAndSet(false, true)) return
-        val apiKey = prefs.getApiKey()
-        if (apiKey.isNullOrBlank()) {
-            onError("add your api key in settings")
+        val activeKeys = prefs.getActiveApiKeys()
+        if (activeKeys.isEmpty()) {
+            onError("add or enable an api key in settings")
             stopInternal(notify = true)
             return
         }
+        activeKeyIndex = 0
+        triedKeyIndices = mutableSetOf(0)
+        val apiKey = activeKeys[0]
 
         toolDispatcher.resetTaskState()
         initSpeakerMonitor()
@@ -403,7 +410,8 @@ class LiveVoiceSession(
             userName = prefs.getUserName(),
             language = prefs.getLanguage(),
             voiceName = selectedVoice,
-            personaMode = prefs.getPersonaMode()
+            personaMode = prefs.getPersonaMode(),
+            isGuest = toolDispatcher.guestVoiceLocked
         )
 
         newClient.connect(
@@ -531,7 +539,26 @@ class LiveVoiceSession(
                 override fun onFailure(errorSummary: String, isTransient: Boolean) {
                     if (!active.get() || client !== newClient) return
                     lastTransientError = errorSummary
-                    if (!isTransient && resumeHandle != null && reconnectCount < MAX_RECONNECTS) {
+                    val activeKeys = prefs.getActiveApiKeys()
+                    val nextKeyIdx = activeKeys.indices.firstOrNull { it !in triedKeyIndices }
+                    val keyError = errorSummary.contains("quota", ignoreCase = true) ||
+                        errorSummary.contains("429", ignoreCase = true) ||
+                        errorSummary.contains("403", ignoreCase = true) ||
+                        errorSummary.contains("401", ignoreCase = true) ||
+                        errorSummary.contains("api key", ignoreCase = true) ||
+                        errorSummary.contains("resource_exhausted", ignoreCase = true)
+                    if (nextKeyIdx != null && (keyError || !isTransient)) {
+                        activeKeyIndex = nextKeyIdx
+                        triedKeyIndices.add(nextKeyIdx)
+                        resumeHandle = null
+                        com.h4x.assistant.data.ConversationMemoryStore.get(context).clearResumptionHandle()
+                        scope.launch {
+                            delay(250L)
+                            if (active.get() && client === newClient) {
+                                reconnectQuietly(resume = false, forcedKey = activeKeys[nextKeyIdx])
+                            }
+                        }
+                    } else if (!isTransient && resumeHandle != null && reconnectCount < MAX_RECONNECTS) {
                         // Saved resume handle may be stale: clear persisted handle & rebuild from full memory block.
                         resumeHandle = null
                         com.h4x.assistant.data.ConversationMemoryStore.get(context).clearResumptionHandle()
@@ -602,8 +629,9 @@ class LiveVoiceSession(
         }
     }
 
-    private fun reconnectQuietly(resume: Boolean = false) {
-        val apiKey = prefs.getApiKey() ?: return
+    private fun reconnectQuietly(resume: Boolean = false, forcedKey: String? = null) {
+        val activeKeys = prefs.getActiveApiKeys()
+        val apiKey = forcedKey ?: activeKeys.getOrNull(activeKeyIndex) ?: activeKeys.firstOrNull() ?: return
         if (!resume) {
             resumeHandle = null
             com.h4x.assistant.data.ConversationMemoryStore.get(context).clearResumptionHandle()
@@ -728,8 +756,8 @@ class LiveVoiceSession(
         private const val SILENCE_TIMEOUT_MS = Long.MAX_VALUE // never auto-stop on silence
         private const val SETUP_TIMEOUT_MS = 12_000L
         private const val SPEECH_ACTIVITY_THRESHOLD = 0.14f
-        private const val ECHO_TAIL_MS = 650L
-        private const val POST_INTERRUPT_MUTE_MS = 220L
+        private const val ECHO_TAIL_MS = 420L
+        private const val POST_INTERRUPT_MUTE_MS = 160L
         private const val BARGE_IN_COOLDOWN_MS = 1_000L
         private const val BARGE_IN_HEADSET_LEVEL = 0.10f
         private const val BARGE_IN_HEADSET_FRAMES = 7 // 140 ms on headset

@@ -23,7 +23,7 @@ object H4XConstants {
     )
 
     const val GEMINI_MODEL = "models/gemini-3.1-flash-live-preview"
-    const val GEMINI_REST_MODEL = "gemini-2.5-flash"
+    const val GEMINI_REST_MODEL = "gemini-3.8-flash"
     const val GEMINI_REST_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
     const val GEMINI_WS_ENDPOINT =
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
